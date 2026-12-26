@@ -13,7 +13,6 @@ import {
   Users,
   Camera,
   HeartHandshake,
-  Bot,
   Settings,
   User,
   LogOut,
@@ -27,118 +26,59 @@ export function MobileBottomNav() {
   const drawerItems: Array<{
     id: ActiveView;
     label: string;
-    desc: string;
     icon: React.ComponentType<{ className?: string }>;
-    color: string;
-    badge?: string;
   }> = [
-    {
-      id: 'courses',
-      label: t.nav.courses,
-      desc: 'Manage enrolled courses & rooms',
-      icon: BookOpen,
-      color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30',
-    },
-    {
-      id: 'community',
-      label: t.nav.communityHub,
-      desc: 'Browse & submit student events',
-      icon: Users,
-      color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
-    },
-    {
-      id: 'campus-vision',
-      label: t.nav.problemReport,
-      desc: 'Report a campus issue via photo',
-      icon: Camera,
-      color: 'text-amber-400 bg-amber-500/10 border-amber-500/30',
-    },
-    {
-      id: 'ai-assistant',
-      label: t.nav.aiAssistant,
-      desc: 'Under Construction — Coming Soon',
-      icon: Bot,
-      color: 'text-slate-400 bg-white/5 border-white/10',
-      badge: 'Soon',
-    },
-    {
-      id: 'mental-health',
-      label: t.nav.mentalHealth,
-      desc: 'Under Construction — Coming Soon',
-      icon: HeartHandshake,
-      color: 'text-slate-400 bg-white/5 border-white/10',
-      badge: 'Soon',
-    },
+    { id: 'courses', label: t.nav.courses, icon: BookOpen },
+    { id: 'recommended-courses', label: t.nav.recommendedCourses, icon: Sparkles },
+    { id: 'community', label: t.nav.communityHub, icon: Users },
+    { id: 'campus-vision', label: t.nav.problemReport, icon: Camera },
+  ];
+
+  const primaryTabs: Array<{
+    id: ActiveView;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+    { id: 'campus-mode', label: 'Campus', icon: Navigation },
+    { id: 'mental-health', label: 'Wellbeing', icon: HeartHandshake },
+    { id: 'schedule', label: 'Tasks', icon: Calendar },
   ];
 
   return (
     <>
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-[#080B14]/95 backdrop-blur-2xl border-t border-white/10 px-1.5 py-1.5 pb-safe shadow-[0_-10px_25px_rgba(0,0,0,0.5)]"
+        className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white border-t border-[#E5EAF1] px-2 py-1.5"
       >
         <div className="grid grid-cols-5 items-center h-14 max-w-md mx-auto">
-          {/* Tab 1: Home */}
-          <button
-            onClick={() => setActiveView('dashboard')}
-            className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-all cursor-pointer ${
-              activeView === 'dashboard' ? 'text-cyan-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <LayoutDashboard className="w-5 h-5" />
-            <span className="text-[10px] mt-1 truncate max-w-[58px]">{t.nav.dashboard}</span>
-          </button>
+          {primaryTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeView === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveView(tab.id)}
+                className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-colors cursor-pointer ${
+                  active ? 'text-[#0284C7] font-semibold' : 'text-[#64748B] font-medium'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] mt-1 w-full px-0.5 text-center leading-tight">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
 
-          {/* Tab 2: Campus Map */}
-          <button
-            onClick={() => setActiveView('campus-mode')}
-            className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-all cursor-pointer ${
-              activeView === 'campus-mode' ? 'text-cyan-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Navigation className="w-5 h-5" />
-            <span className="text-[10px] mt-1 truncate max-w-[58px]">Campus</span>
-          </button>
-
-          {/* Tab 3: AI External Courses (Center Focus) */}
-          <button
-            onClick={() => setActiveView('recommended-courses')}
-            className="relative flex flex-col items-center justify-center min-h-[44px] -mt-4 group cursor-pointer"
-          >
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition-transform group-active:scale-95 border border-white/20 ${
-                activeView === 'recommended-courses'
-                  ? 'bg-gradient-to-tr from-cyan-500 to-purple-600 text-white shadow-cyan-500/30'
-                  : 'bg-gradient-to-tr from-cyan-600/80 to-purple-700/80 text-white'
-              }`}
-            >
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <span className="text-[10px] font-bold mt-1 text-cyan-300 truncate max-w-[60px]">
-              AI Courses
-            </span>
-          </button>
-
-          {/* Tab 4: Schedule & Quizzes */}
-          <button
-            onClick={() => setActiveView('schedule')}
-            className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-all cursor-pointer ${
-              activeView === 'schedule' ? 'text-cyan-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Calendar className="w-5 h-5" />
-            <span className="text-[10px] mt-1 truncate max-w-[58px]">Tasks</span>
-          </button>
-
-          {/* Tab 5: More Drawer */}
           <button
             onClick={() => setIsMoreDrawerOpen(true)}
-            className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-all cursor-pointer ${
-              isMoreDrawerOpen ? 'text-cyan-400 font-bold' : 'text-slate-400'
+            className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl transition-colors cursor-pointer ${
+              isMoreDrawerOpen ? 'text-[#0284C7] font-semibold' : 'text-[#64748B] font-medium'
             }`}
           >
             <Grid className="w-5 h-5" />
-            <span className="text-[10px] mt-1 truncate max-w-[58px]">More</span>
+            <span className="text-[10px] mt-1 w-full px-0.5 text-center leading-tight">More</span>
           </button>
         </div>
       </nav>
@@ -147,24 +87,25 @@ export function MobileBottomNav() {
       {isMoreDrawerOpen && (
         <div
           onClick={() => setIsMoreDrawerOpen(false)}
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/80 backdrop-blur-sm lg:hidden animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-[#0F172A]/35 backdrop-blur-xs lg:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#101525] border-t border-cyan-500/30 rounded-t-3xl max-h-[85vh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+            className="bg-white border-t border-[#E5EAF1] rounded-t-3xl max-h-[85vh] overflow-y-auto p-5 space-y-4 shadow-xl"
           >
-            <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto" />
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <h3 className="text-base font-bold text-white">CampusX Services</h3>
+            <div className="w-10 h-1 bg-[#CBD5E1] rounded-full mx-auto" />
+            <div className="flex items-center justify-between pb-3 border-b border-[#EEF2F6]">
+              <h3 className="text-base font-semibold text-[#0F172A]">More</h3>
               <button
                 onClick={() => setIsMoreDrawerOpen(false)}
-                className="text-slate-400 hover:text-white p-2 rounded-xl bg-white/5 cursor-pointer"
+                className="text-[#64748B] hover:text-[#0F172A] p-2 rounded-lg hover:bg-[#F1F5F9] cursor-pointer"
+                aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="divide-y divide-[#EEF2F6]">
               {drawerItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeView === item.id;
@@ -175,53 +116,41 @@ export function MobileBottomNav() {
                       setActiveView(item.id);
                       setIsMoreDrawerOpen(false);
                     }}
-                    className={`w-full p-3 rounded-2xl border text-start flex items-center justify-between gap-3 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-cyan-950/60 border-cyan-500/40'
-                        : 'bg-[#141C2D] border-white/5 hover:border-white/15'
+                    className={`w-full py-3.5 px-2.5 text-start flex items-center justify-between gap-3 transition-colors cursor-pointer min-h-[52px] rounded-xl ${
+                      isActive ? 'bg-[#F0F9FF] text-[#0284C7]' : 'hover:bg-[#F8FAFC] text-[#0F172A]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${item.color}`}>
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">{item.label}</span>
-                          {item.badge && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
-                              {item.badge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-400 truncate">{item.desc}</p>
-                      </div>
+                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-[#0284C7]' : 'text-[#475569]'}`} />
+                      <span className="text-sm font-medium leading-snug break-words">
+                        {item.label}
+                      </span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
                   </button>
                 );
               })}
             </div>
 
-            <div className="pt-3 border-t border-white/10 grid grid-cols-3 gap-2 text-xs">
+            <div className="pt-3 border-t border-[#EEF2F6] grid grid-cols-3 gap-2 text-xs">
               <button
                 onClick={() => {
                   setActiveView('profile');
                   setIsMoreDrawerOpen(false);
                 }}
-                className="p-2.5 rounded-xl bg-[#141C2D] border border-white/10 text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-[#F4F6F9] text-[#0F172A] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <User className="w-4 h-4 text-cyan-400" />
-                <span>{t.nav.profile}</span>
+                <User className="w-4 h-4 text-[#475569]" />
+                <span>Profile</span>
               </button>
               <button
                 onClick={() => {
                   setActiveView('settings');
                   setIsMoreDrawerOpen(false);
                 }}
-                className="p-2.5 rounded-xl bg-[#141C2D] border border-white/10 text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-[#F4F6F9] text-[#0F172A] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Settings className="w-4 h-4 text-purple-400" />
+                <Settings className="w-4 h-4 text-[#475569]" />
                 <span>Settings</span>
               </button>
               <button
@@ -229,10 +158,10 @@ export function MobileBottomNav() {
                   setIsMoreDrawerOpen(false);
                   logoutStudent();
                 }}
-                className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-[#FFF1F2] text-[#BE123C] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
-                <span>Logout</span>
+                <span>Sign Out</span>
               </button>
             </div>
           </div>

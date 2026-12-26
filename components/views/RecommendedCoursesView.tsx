@@ -2,17 +2,70 @@
 
 import React from 'react';
 import { useStore } from '@/lib/store';
+import { ExternalCourseItem } from '@/types/campusx';
 import {
-  Sparkles,
   BookOpen,
   RefreshCw,
   ExternalLink,
-  Layers,
-  Compass,
   Clock,
   Loader2,
   ArrowRight,
+  GraduationCap,
 } from 'lucide-react';
+
+function RecommendationItemCard({
+  item,
+  accent,
+}: {
+  item: ExternalCourseItem;
+  accent: 'during' | 'after';
+}) {
+  return (
+    <article className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E5EAF1] flex flex-col justify-between gap-3 transition-colors hover:border-[#CBD5E1]">
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold leading-snug break-words border ${
+              accent === 'during'
+                ? 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]'
+                : 'bg-white text-[#334155] border-[#DCE4EF]'
+            }`}
+          >
+            {item.provider}
+          </span>
+          {item.level && (
+            <span className="px-2 py-0.5 rounded-md bg-white border border-[#E5EAF1] text-[11px] font-medium text-[#475569]">
+              {item.level}
+            </span>
+          )}
+        </div>
+
+        <h4 className="text-[15px] font-bold text-[#0F172A] leading-snug break-words">
+          {item.title}
+        </h4>
+
+        <p className="text-xs text-[#475569] leading-relaxed break-words">{item.reason}</p>
+      </div>
+
+      <div className="pt-3 border-t border-[#E5EAF1] flex items-center justify-between gap-3">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#64748B] min-w-0">
+          <Clock className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+          <span className="break-words">{item.duration}</span>
+        </span>
+
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="h-8 px-3.5 rounded-lg bg-[#0F1F38] hover:bg-[#192F52] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+        >
+          <span>Open</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </article>
+  );
+}
 
 export function RecommendedCoursesView() {
   const {
@@ -30,164 +83,117 @@ export function RecommendedCoursesView() {
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Header */}
-      <div className="p-5 sm:p-7 rounded-3xl bg-gradient-to-br from-[#101525] via-[#141C2D] to-[#1D1840] border border-purple-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[11px] font-bold">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>AI External Course Advisor</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-            Recommended External Courses
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-            Tailored strictly from your enrolled semester courses: external resources split into During-Semester reinforcement and Post-Semester deep dives.
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+            Recommended Courses
+          </h2>
+          <p className="text-sm text-[#64748B] mt-0.5">
+            External learning links matched to your enrolled courses.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => refreshCourseRecommendations()}
-            disabled={isLoadingRecommendations || courses.length === 0}
-            className="h-11 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-purple-500/20 cursor-pointer"
-          >
-            {isLoadingRecommendations ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <RefreshCw className="w-4 h-4" />
-            )}
-            <span>{isLoadingRecommendations ? 'Refreshing...' : 'Refresh AI Picks'}</span>
-          </button>
-        </div>
-      </div>
+        <button
+          type="button"
+          onClick={() => refreshCourseRecommendations()}
+          disabled={isLoadingRecommendations || courses.length === 0}
+          className="h-10 px-4 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-xs inline-flex items-center gap-2 shrink-0 cursor-pointer transition-colors self-start sm:self-auto"
+        >
+          {isLoadingRecommendations ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5" />
+          )}
+          <span>{isLoadingRecommendations ? 'Refreshing...' : 'Refresh'}</span>
+        </button>
+      </header>
 
-      {/* Empty or Loading State */}
       {courses.length === 0 ? (
-        <div className="p-8 rounded-3xl bg-[#141C2D] border border-white/10 text-center space-y-3">
-          <BookOpen className="w-10 h-10 text-cyan-400 mx-auto" />
-          <h3 className="text-base font-bold text-white">No Courses Uploaded Yet</h3>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Add your semester courses first so AI can generate personalized external courses.
+        <div className="bg-white rounded-2xl border border-[#E5EAF1] p-10 text-center space-y-3">
+          <BookOpen className="w-7 h-7 text-[#94A3B8] mx-auto" />
+          <div className="text-sm font-semibold text-[#0F172A]">No courses enrolled yet</div>
+          <p className="text-xs text-[#64748B] max-w-sm mx-auto">
+            Add your courses first to get tailored learning links.
           </p>
           <button
+            type="button"
             onClick={() => setActiveView('courses')}
-            className="px-5 h-10 rounded-xl bg-cyan-500 text-black font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-4 h-9 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            <span>Manage My Courses</span>
+            <span>Manage Courses</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       ) : isLoadingRecommendations && matchingRecommendations.length === 0 ? (
-        <div className="p-12 rounded-3xl bg-[#141C2D] border border-white/10 text-center space-y-3">
-          <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
-          <p className="text-sm font-semibold text-white">
-            Analyzing your courses & curating external courses...
-          </p>
+        <div className="bg-white rounded-2xl border border-[#E5EAF1] p-12 text-center space-y-3">
+          <Loader2 className="w-6 h-6 text-[#0284C7] animate-spin mx-auto" />
+          <p className="text-sm text-[#475569]">Finding learning resources for your courses...</p>
         </div>
       ) : (
         <div className="space-y-6">
-          {matchingRecommendations.map((group, idx) => (
-            <div
-              key={`${group.courseName}-${idx}`}
-              className="p-5 sm:p-6 rounded-3xl bg-[#141C2D] border border-white/10 space-y-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                <div className="flex items-center gap-2.5">
-                  {group.courseCode && (
-                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                      {group.courseCode}
-                    </span>
-                  )}
-                  <h2 className="text-base sm:text-lg font-extrabold text-white">
-                    {group.courseName}
-                  </h2>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* During Semester */}
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-cyan-300 uppercase tracking-wider">
-                    <Compass className="w-4 h-4 text-cyan-400" />
-                    <span>During Semester (Reinforcement)</span>
+          {matchingRecommendations.map((group, idx) => {
+            const totalCount = group.duringSemester.length + group.postSemester.length;
+            return (
+              <section
+                key={`${group.courseName}-${idx}`}
+                className="bg-white rounded-2xl border border-[#E5EAF1] overflow-hidden"
+              >
+                <div className="bg-[#F8FAFC] border-b border-[#E5EAF1] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#0F1F38] text-white flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base sm:text-lg font-bold text-[#0F172A] capitalize leading-snug break-words">
+                        {group.courseName}
+                      </h3>
+                      {group.courseCode && (
+                        <div className="font-mono text-xs text-[#64748B]">{group.courseCode}</div>
+                      )}
+                    </div>
                   </div>
-
-                  <div className="space-y-2.5">
-                    {group.duringSemester.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-4 rounded-2xl bg-[#080B14]/80 border border-cyan-500/20 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-bold text-white leading-snug">{item.title}</h3>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">
-                            {item.provider}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-300 leading-relaxed">{item.reason}</p>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5 text-[11px] text-slate-400">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-cyan-400" />
-                            {item.duration} · {item.level}
-                          </span>
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-bold"
-                          >
-                            <span>Open Course</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <span className="text-xs font-medium text-[#475569] bg-white border border-[#E5EAF1] px-2.5 py-1 rounded-lg shrink-0">
+                    {totalCount} {totalCount === 1 ? 'course' : 'courses'}
+                  </span>
                 </div>
 
-                {/* Post Semester */}
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-purple-300 uppercase tracking-wider">
-                    <Layers className="w-4 h-4 text-purple-400" />
-                    <span>Post-Semester (Deep Dive)</span>
+                <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#0284C7]">
+                        During Semester
+                      </span>
+                      <span className="text-[11px] font-mono text-[#64748B]">
+                        {group.duringSemester.length}
+                      </span>
+                    </div>
+                    <div className="space-y-3">
+                      {group.duringSemester.map((item, i) => (
+                        <RecommendationItemCard key={i} item={item} accent="during" />
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {group.postSemester.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-4 rounded-2xl bg-[#080B14]/80 border border-purple-500/20 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-bold text-white leading-snug">{item.title}</h3>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 shrink-0">
-                            {item.provider}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-300 leading-relaxed">{item.reason}</p>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5 text-[11px] text-slate-400">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-purple-400" />
-                            {item.duration} · {item.level}
-                          </span>
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-purple-400 hover:text-purple-300 font-bold"
-                          >
-                            <span>Open Course</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="space-y-3 pt-4 border-t border-[#EEF2F6] lg:pt-0 lg:border-t-0">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                        After Semester
+                      </span>
+                      <span className="text-[11px] font-mono text-[#64748B]">
+                        {group.postSemester.length}
+                      </span>
+                    </div>
+                    <div className="space-y-3">
+                      {group.postSemester.map((item, i) => (
+                        <RecommendationItemCard key={i} item={item} accent="after" />
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          ))}
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

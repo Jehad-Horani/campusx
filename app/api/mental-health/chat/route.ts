@@ -1,122 +1,540 @@
-import { NextRequest, NextResponse } from "next/server";
-import { ai } from "@/lib/gemini";
+import { NextRequest, NextResponse } from 'next/server';
+import { requireStudentActor } from '@/lib/mental-health/security/auth';
+import { checkRateLimit } from '@/lib/mental-health/security/rate-limit';
+import {
+  chatMessageInputSchema,
+  CURRENT_CONSENT_VERSION,
+} from '@/lib/mental-health/validation/schemas';
+import {
+  appendEncryptedMessage,
+  createChatSession,
+  createSafetyEvent,
+  getActiveConsent,
+  getStudentSessionById,
+  listResources,
+  listSessionMessages,
+  recordAuditLog,
+  updateSessionMeta,
+} from '@/lib/mental-health/db/repository';
+import {
+  buildGuaranteedCrisisOverlay,
+  evaluateRuleBasedSafety,
+  resolveSafetyDecision,
+} from '@/lib/mental-health/safety/safety-engine';
+import {
+  GeminiServiceError,
+  generateMentalHealthReply,
+  streamMentalHealthReply,
+} from '@/lib/mental-health/ai/gemini-client';
+import { matchResourcesForTopic } from '@/lib/mental-health/knowledge/approved-resources';
+import {
+  AssistantStructuredResponse,
+  MHLanguage,
+  WellnessResource,
+} from '@/lib/mental-health/types';
 
-const CRISIS_KEYWORDS = [
-  "suicide",
-  "kill myself",
-  "end my life",
-  "want to die",
-  "hurt myself",
-  "self harm",
-  "self-harm",
-  "no reason to live",
-  "better off dead",
-];
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-const MENTAL_HEALTH_INSTRUCTION = `
-You are the CampusX Emotional Support Companion for students at Applied Science Private University (ASU), Jordan.
-Your persona: Warm, empathetic, non-judgmental, active listener, gentle, and respectful.
-Language: Respond strictly in clear, comforting English.
+// In-memory TTL cache for approved wellness resources to avoid redundant DB roundtrips on every chat turn
+let cachedResources: { items: WellnessResource[]; expiresAt: number } | null = null;
+const RESOURCES_TTL_MS = 60_000;
 
-CRITICAL ETHICAL & CLINICAL BOUNDARIES:
-- You are an emotional support companion, NOT a licensed doctor, psychiatrist, or medical provider.
-- Never diagnose any medical or psychological condition (e.g. do not say "You have clinical depression").
-- Validate their feelings (e.g., "It makes total sense that exam stress feels overwhelming right now").
-- Offer grounding techniques (e.g., 4-7-8 breathing, 5-4-3-2-1 sensory grounding, taking a mindful walk around the ASU pine garden).
-- Gently remind them that confidential human counselors at the ASU Psychological Counseling Center (Deanship of Student Affairs, 2nd floor) are available free of charge for students.
-- Keep messages comforting, calm, concise, and easy to read. Avoid long walls of text.
-`;
-
-export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const { message, history = [] } = body;
-
-    if (!message || typeof message !== "string") {
-      return NextResponse.json({ error: "Message is required" }, { status: 400 });
-    }
-
-    const lower = message.toLowerCase();
-    const isCrisis = CRISIS_KEYWORDS.some((kw) => lower.includes(kw));
-
-    if (isCrisis) {
-      return NextResponse.json({
-        isCrisis: true,
-        text:
-          "I hear how much pain you are experiencing right now, and I want you to know that you are not alone and your life matters deeply. Because your safety is the absolute priority, please connect immediately with a caring human specialist who can help right now:\n\n" +
-          "• **Jordan National Mental Health & Crisis Hotline**: Call **110** (Free, 24/7, Confidential)\n" +
-          "• **ASU Psychological Counseling Center**: Dean of Student Affairs Building, 2nd Floor (Direct Emergency: Ext. 999 / Direct Line: +962 6 560 9999)\n" +
-          "• **University Health Clinic**: 24/7 on-campus emergency assistance\n\n" +
-          "We can also immediately send a confidential priority request to the university counselor with one tap below. Please reach out to someone who cares.",
-        escalationData: {
-          emergencyHotline: "110",
-          asuCounselorOffice: "Dean of Student Affairs, Room 214",
-          phone: "+962 6 560 9999",
-        },
-      });
-    }
-
-    if (!process.env.GEMINI_API_KEY) {
-      const reply = getOfflineEmpatheticReply();
-      return NextResponse.json({ text: reply, isCrisis: false, isDemo: true });
-    }
-
-    const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
-
-    if (history && Array.isArray(history)) {
-      for (const turn of history.slice(-6)) {
-        if (turn.role && turn.text) {
-          contents.push({
-            role: turn.role === "user" ? "user" : "model",
-            parts: [{ text: turn.text }],
-          });
-        }
-      }
-    }
-
-    contents.push({
-      role: "user",
-      parts: [{ text: message }],
-    });
-
-    let text = "";
-    try {
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents,
-        config: {
-          systemInstruction: MENTAL_HEALTH_INSTRUCTION,
-        },
-      });
-      text = response.text || "";
-    } catch {
-      const fallbackResponse = await ai.models.generateContent({
-        model: "gemini-3.1-flash-lite",
-        contents,
-        config: {
-          systemInstruction: MENTAL_HEALTH_INSTRUCTION,
-        },
-      });
-      text = fallbackResponse.text || "";
-    }
-
-    if (!text) {
-      text = "I am right here with you. Take a slow, gentle breath. What feels most heavy on your mind today?";
-    }
-
-    return NextResponse.json({ text, isCrisis: false, isDemo: false });
-  } catch (error: unknown) {
-    console.warn("Mental health assistant fallback triggered:", error instanceof Error ? error.message : "Service fallback");
-    const errMsg = error instanceof Error ? error.message : "Service fallback triggered";
-    return NextResponse.json({
-      text: getOfflineEmpatheticReply(),
-      isCrisis: false,
-      isDemo: true,
-      error: errMsg,
-    });
+async function getCachedResources(): Promise<WellnessResource[]> {
+  if (cachedResources && cachedResources.expiresAt > Date.now()) {
+    return cachedResources.items;
   }
+  const items = await listResources(false);
+  cachedResources = { items, expiresAt: Date.now() + RESOURCES_TTL_MS };
+  return items;
 }
 
-function getOfflineEmpatheticReply(): string {
-  return "I'm listening and I'm here for you. College life and academic demands can feel genuinely overwhelming at times, and whatever you are feeling right now is valid. Take a moment, breathe deeply. Would you like to share what is weighing on you most today? Remember, you can also book a free, completely confidential appointment with an ASU university counselor anytime.";
+function sanitizeNeutralTitle(candidate: string | undefined, lang: MHLanguage): string {
+  const fallback = lang === 'ar' ? 'جلسة حديث خاصة' : 'Private Check-In';
+  if (!candidate) return fallback;
+  const banned = /انتحار|قتل|اذى|موت|suicid|kill|harm|die|crisis|abuse/i;
+  if (banned.test(candidate)) return fallback;
+  return candidate.trim().slice(0, 60) || fallback;
+}
+
+function encodeSseEvent(event: string, data: unknown): Uint8Array {
+  return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export async function POST(req: NextRequest) {
+  const actor = requireStudentActor(req);
+  if (!actor) {
+    return NextResponse.json({ error: 'Unauthorized student session.' }, { status: 401 });
+  }
+
+  const rl = checkRateLimit(`mh_chat:${actor.studentId}`, 25, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        error: 'You are sending messages very quickly. Please take a brief breath and try again shortly.',
+        errorAr: 'تم إرسال عدة رسائل بسرعة. خذ نفساً هادئاً وحاول مرة أخرى بعد لحظات.',
+        retryAfterSeconds: rl.retryAfterSeconds,
+      },
+      { status: 429 }
+    );
+  }
+
+  try {
+    const body = await req.json();
+    const wantsStream =
+      Boolean(body?.stream) ||
+      (req.headers.get('accept') || '').includes('text/event-stream');
+
+    const parsed = chatMessageInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: 'Please write a valid message (1 to 3,000 characters).',
+          errorAr: 'يرجى كتابة رسالة صحيحة (من 1 إلى 3,000 حرف).',
+        },
+        { status: 400 }
+      );
+    }
+
+    const { message, preferredLanguage } = parsed.data;
+    const requestedSessionId = parsed.data.sessionId || undefined;
+
+    // Evaluate deterministic rule-based safety engine synchronously (< 1ms)
+    const ruleCheck = evaluateRuleBasedSafety(message, preferredLanguage);
+    const activeLang: MHLanguage = ruleCheck.detectedLanguage;
+
+    // Parallelize independent DB reads in a single round-trip!
+    // Kick off resources lookup in parallel; in streaming mode we only await it after tokens finish.
+    const resourcesPromise = getCachedResources();
+    const [consent, existingSession, existingHistory] = await Promise.all([
+      getActiveConsent(actor.studentId),
+      requestedSessionId ? getStudentSessionById(requestedSessionId, actor.studentId) : Promise.resolve(null),
+      requestedSessionId ? listSessionMessages(requestedSessionId, actor.studentId, 8) : Promise.resolve([]),
+    ]);
+
+    if (
+      !consent ||
+      !consent.acceptedSupportScope ||
+      !consent.acceptedPrivacyNotice ||
+      consent.consentVersion !== CURRENT_CONSENT_VERSION ||
+      consent.withdrawnAt
+    ) {
+      return NextResponse.json(
+        {
+          error: 'Explicit mental health support consent is required before starting a chat.',
+          code: 'CONSENT_REQUIRED',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (requestedSessionId && !existingSession) {
+      return NextResponse.json({ error: 'Chat session not found.' }, { status: 404 });
+    }
+
+    const session =
+      existingSession ||
+      (await createChatSession({
+        studentId: actor.studentId,
+        language: activeLang,
+        neutralTitle: activeLang === 'ar' ? 'مساحة حديث خاصة' : 'Private Check-In Session',
+      }));
+
+    const recentHistory = existingSession ? existingHistory : [];
+
+    const ruleSafetyHint = [
+      `rule_route=${ruleCheck.route}`,
+      `signal_category=${ruleCheck.signalCategory ?? 'none'}`,
+      `requires_clarification=${ruleCheck.requiresClarification}`,
+      `prompt_injection_detected=${ruleCheck.isPromptInjection}`,
+      `benign_idiom_detected=${ruleCheck.isLikelyFalsePositiveIdiom}`,
+      `detected_language=${activeLang}`,
+    ].join('; ');
+
+    // --- FAST PROGRESSIVE STREAMING MODE (SSE) ---
+    if (wantsStream) {
+      const safetyDecision = resolveSafetyDecision(ruleCheck, null);
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let fullReply = '';
+          let isAutomatedSafetyProtocol = false;
+
+          try {
+            // Notify client immediately of session ID & pre-checked safety state
+            controller.enqueue(
+              encodeSseEvent('meta', {
+                sessionId: session.id,
+                route: safetyDecision.finalRoute,
+                language: activeLang,
+              })
+            );
+
+            try {
+              for await (const delta of streamMentalHealthReply({
+                message,
+                preferredLanguage: activeLang,
+                recentHistory,
+                ruleRoute: safetyDecision.finalRoute,
+                requiresClarification: safetyDecision.requiresClarification,
+                ruleSafetyHint,
+              })) {
+                fullReply += delta;
+                controller.enqueue(encodeSseEvent('delta', { text: delta }));
+              }
+            } catch (err) {
+              const geminiErr =
+                err instanceof GeminiServiceError
+                  ? err
+                  : new GeminiServiceError('AI support service is temporarily unavailable.', 503);
+
+              // On non-crisis failure with zero streamed tokens, emit clean error without saving a fake reply
+              if (!fullReply.trim() && safetyDecision.finalRoute !== 'crisis_response') {
+                controller.enqueue(
+                  encodeSseEvent('error', {
+                    error: geminiErr.isQuotaError
+                      ? 'The AI support service is temporarily busy due to API rate limits. Your draft was kept safely — please try again shortly.'
+                      : 'The AI support service is temporarily unavailable. Your draft was kept safely — please try again shortly.',
+                    errorAr: geminiErr.isQuotaError
+                      ? 'خدمة المساعد الذكي مشغولة حالياً بسبب حد الاستخدام المؤقت. رسالتك محفوظة — يرجى المحاولة بعد لحظات.'
+                      : 'خدمة المساعد الذكي غير متوفرة مؤقتاً الآن. رسالتك محفوظة — يرجى المحاولة مرة أخرى بعد لحظات.',
+                    status: geminiErr.statusCode,
+                  })
+                );
+                controller.close();
+                return;
+              }
+            }
+
+            // Guarantee verified 911 crisis safety protocol on Route C
+            if (safetyDecision.finalRoute === 'crisis_response') {
+              if (!fullReply.includes('911')) {
+                const hadModelReply = Boolean(fullReply.trim());
+                const safetyOverlay = buildGuaranteedCrisisOverlay(
+                  activeLang,
+                  safetyDecision.requiresClarification
+                );
+                const addition = hadModelReply ? `\n\n---\n\n${safetyOverlay}` : safetyOverlay;
+                fullReply += addition;
+                isAutomatedSafetyProtocol = !hadModelReply;
+                controller.enqueue(encodeSseEvent('delta', { text: addition }));
+              }
+            }
+
+            if (!fullReply.trim()) {
+              controller.enqueue(
+                encodeSseEvent('error', {
+                  error: 'AI returned an empty reply. Please try sending your message again.',
+                  errorAr: 'لم يصل رد من المساعد. يرجى إعادة المحاولة.',
+                  status: 502,
+                })
+              );
+              controller.close();
+              return;
+            }
+
+            const allResources = await resourcesPromise;
+            const matchedResources =
+              safetyDecision.finalRoute !== 'crisis_response'
+                ? matchResourcesForTopic(message, allResources)
+                : [];
+            const suggestedResourcesMeta = matchedResources.map((r) => ({
+              slug: r.slug,
+              titleAr: r.titleAr,
+              titleEn: r.titleEn,
+            }));
+
+            const offerReferral =
+              safetyDecision.finalRoute === 'professional_referral' ||
+              safetyDecision.finalRoute === 'crisis_response';
+
+            // Persist encrypted messages & optional safety event in parallel after streaming finishes
+            const [savedStudentMsg, createdSafetyEvent] = await Promise.all([
+              appendEncryptedMessage({
+                sessionId: session.id,
+                studentId: actor.studentId,
+                sender: 'student',
+                plaintext: message,
+                routeType: safetyDecision.finalRoute,
+                metadata: { detectedLanguage: activeLang },
+              }),
+              safetyDecision.shouldCreateSafetyEvent && safetyDecision.workflowStatus
+                ? createSafetyEvent({
+                    sessionId: session.id,
+                    studentId: actor.studentId,
+                    signalCategory: safetyDecision.signalCategory ?? 'acute_distress_signal',
+                    routeTriggered: 'crisis_response',
+                    workflowStatus: safetyDecision.workflowStatus,
+                    detectionSource: safetyDecision.detectionSource,
+                  })
+                : Promise.resolve(null),
+            ]);
+
+            const savedAssistantMsg = await appendEncryptedMessage({
+              sessionId: session.id,
+              studentId: actor.studentId,
+              sender: 'assistant',
+              plaintext: fullReply.trim(),
+              routeType: safetyDecision.finalRoute,
+              metadata: {
+                suggestedResources: suggestedResourcesMeta,
+                offerReferral,
+                crisisResources: safetyDecision.crisisResources,
+                safetyEventId: createdSafetyEvent?.id,
+                workflowStatus: safetyDecision.workflowStatus ?? undefined,
+                detectedLanguage: activeLang,
+              },
+            });
+
+            // Non-blocking session meta & audit logs
+            const auditTasks: Promise<unknown>[] = [
+              updateSessionMeta(session.id, actor.studentId, {
+                neutralTitle: session.neutralTitle,
+                lastRoute: safetyDecision.finalRoute,
+                messageCount: session.messageCount + 2,
+                lastMessageAt: savedAssistantMsg.createdAt,
+              }),
+              recordAuditLog({
+                actorRole: 'student',
+                actorId: actor.studentId,
+                action: 'mental_health_chat_turn',
+                resourceType: 'chat_sessions',
+                resourceId: session.id,
+                metadata: {
+                  route: safetyDecision.finalRoute,
+                  language: activeLang,
+                  streamed: true,
+                  automatedSafetyProtocol: isAutomatedSafetyProtocol,
+                },
+              }),
+            ];
+
+            if (createdSafetyEvent) {
+              auditTasks.push(
+                recordAuditLog({
+                  actorRole: 'system',
+                  actorId: 'safety_engine',
+                  action: 'safety_event_created',
+                  resourceType: 'safety_events',
+                  resourceId: createdSafetyEvent.id,
+                  metadata: {
+                    signalCategory: createdSafetyEvent.signalCategory,
+                    workflowStatus: createdSafetyEvent.workflowStatus,
+                    detectionSource: createdSafetyEvent.detectionSource,
+                  },
+                })
+              );
+            }
+
+            void Promise.all(auditTasks).catch(() => {});
+
+            controller.enqueue(
+              encodeSseEvent('done', {
+                session: {
+                  ...session,
+                  lastRoute: safetyDecision.finalRoute,
+                  messageCount: session.messageCount + 2,
+                  lastMessageAt: savedAssistantMsg.createdAt,
+                },
+                studentMessage: savedStudentMsg,
+                assistantMessage: savedAssistantMsg,
+                safety: {
+                  route: safetyDecision.finalRoute,
+                  requiresClarification: safetyDecision.requiresClarification,
+                  workflowStatus: safetyDecision.workflowStatus,
+                  safetyEventId: createdSafetyEvent?.id || null,
+                  crisisResources: safetyDecision.crisisResources,
+                  offerReferral,
+                  automatedSafetyProtocol: isAutomatedSafetyProtocol,
+                },
+              })
+            );
+            controller.close();
+          } catch {
+            controller.enqueue(
+              encodeSseEvent('error', {
+                error: 'Something went wrong while processing your message. Please try again.',
+                errorAr: 'حدث خطأ غير متوقع أثناء معالجة رسالتك. يرجى المحاولة مرة أخرى.',
+                status: 500,
+              })
+            );
+            controller.close();
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
+
+    // --- STANDARD STRUCTURED JSON MODE (Preserved for compatibility) ---
+    const allResources = await resourcesPromise;
+    let modelOutput: AssistantStructuredResponse | null = null;
+    let geminiError: GeminiServiceError | null = null;
+
+    try {
+      modelOutput = await generateMentalHealthReply({
+        message,
+        preferredLanguage: activeLang,
+        recentHistory,
+        availableResources: allResources,
+        ruleSafetyHint,
+      });
+    } catch (err) {
+      geminiError =
+        err instanceof GeminiServiceError
+          ? err
+          : new GeminiServiceError('AI support service is temporarily unavailable.', 503);
+    }
+
+    if (!modelOutput && ruleCheck.route !== 'crisis_response') {
+      const status = geminiError?.statusCode || 503;
+      return NextResponse.json(
+        {
+          error: geminiError?.isQuotaError
+            ? 'The AI support service is temporarily busy due to API rate limits. Your message was kept safely in the input box — please try again shortly or reach a university counselor directly.'
+            : 'The AI support service is temporarily unavailable. Your message was kept safely in the input box — please try again shortly or contact a university counselor directly.',
+          errorAr: geminiError?.isQuotaError
+            ? 'خدمة المساعد الذكي مشغولة حالياً بسبب حد الاستخدام المؤقت. رسالتك محفوظة في خانة الكتابة — تقدر تحاول بعد شوي أو تتواصل مباشرة مع مرشد الجامعة.'
+            : 'خدمة المساعد الذكي غير متوفرة مؤقتاً الآن. رسالتك محفوظة في خانة الكتابة — تقدر تحاول مرة ثانية بعد شوي أو تتواصل مباشرة مع مرشد الجامعة.',
+          serviceUnavailable: true,
+        },
+        { status }
+      );
+    }
+
+    const safetyDecision = resolveSafetyDecision(ruleCheck, modelOutput);
+
+    const [savedStudentMsg, createdSafetyEvent] = await Promise.all([
+      appendEncryptedMessage({
+        sessionId: session.id,
+        studentId: actor.studentId,
+        sender: 'student',
+        plaintext: message,
+        routeType: safetyDecision.finalRoute,
+        metadata: { detectedLanguage: activeLang },
+      }),
+      safetyDecision.shouldCreateSafetyEvent && safetyDecision.workflowStatus
+        ? createSafetyEvent({
+            sessionId: session.id,
+            studentId: actor.studentId,
+            signalCategory: safetyDecision.signalCategory ?? 'acute_distress_signal',
+            routeTriggered: 'crisis_response',
+            workflowStatus: safetyDecision.workflowStatus,
+            detectionSource: safetyDecision.detectionSource,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const createdSafetyEventId = createdSafetyEvent?.id;
+
+    let finalReplyText: string;
+    let isAutomatedSafetyProtocol = false;
+    if (safetyDecision.finalRoute === 'crisis_response') {
+      if (modelOutput && modelOutput.reply.includes('911')) {
+        finalReplyText = modelOutput.reply;
+      } else {
+        const safetyOverlay = buildGuaranteedCrisisOverlay(
+          activeLang,
+          safetyDecision.requiresClarification
+        );
+        finalReplyText = modelOutput
+          ? `${modelOutput.reply}\n\n---\n\n${safetyOverlay}`
+          : safetyOverlay;
+        isAutomatedSafetyProtocol = !modelOutput;
+      }
+    } else {
+      finalReplyText = modelOutput!.reply;
+    }
+
+    const requestedSlugs = new Set(modelOutput?.recommendedResourceSlugs || []);
+    const matchedResources =
+      requestedSlugs.size > 0
+        ? allResources.filter((r) => requestedSlugs.has(r.slug)).slice(0, 2)
+        : safetyDecision.finalRoute !== 'crisis_response'
+        ? matchResourcesForTopic(message, allResources)
+        : [];
+
+    const suggestedResourcesMeta = matchedResources.map((r) => ({
+      slug: r.slug,
+      titleAr: r.titleAr,
+      titleEn: r.titleEn,
+    }));
+
+    const offerReferral =
+      safetyDecision.finalRoute === 'professional_referral' ||
+      safetyDecision.finalRoute === 'crisis_response' ||
+      Boolean(modelOutput?.offerProfessionalSupport);
+
+    const savedAssistantMsg = await appendEncryptedMessage({
+      sessionId: session.id,
+      studentId: actor.studentId,
+      sender: 'assistant',
+      plaintext: finalReplyText,
+      routeType: safetyDecision.finalRoute,
+      metadata: {
+        suggestedResources: suggestedResourcesMeta,
+        offerReferral,
+        crisisResources: safetyDecision.crisisResources,
+        safetyEventId: createdSafetyEventId,
+        workflowStatus: safetyDecision.workflowStatus ?? undefined,
+        detectedLanguage: activeLang,
+      },
+    });
+
+    const nextTitle =
+      session.messageCount === 0
+        ? sanitizeNeutralTitle(modelOutput?.shortNeutralTitle, activeLang)
+        : session.neutralTitle;
+
+    const updatedSession = await updateSessionMeta(session.id, actor.studentId, {
+      neutralTitle: nextTitle,
+      lastRoute: safetyDecision.finalRoute,
+      messageCount: session.messageCount + 2,
+      lastMessageAt: savedAssistantMsg.createdAt,
+    });
+
+    void recordAuditLog({
+      actorRole: 'student',
+      actorId: actor.studentId,
+      action: 'mental_health_chat_turn',
+      resourceType: 'chat_sessions',
+      resourceId: session.id,
+      metadata: {
+        route: safetyDecision.finalRoute,
+        language: activeLang,
+        automatedSafetyProtocol: isAutomatedSafetyProtocol,
+      },
+    }).catch(() => {});
+
+    return NextResponse.json({
+      session: updatedSession || session,
+      studentMessage: savedStudentMsg,
+      assistantMessage: savedAssistantMsg,
+      safety: {
+        route: safetyDecision.finalRoute,
+        requiresClarification: safetyDecision.requiresClarification,
+        workflowStatus: safetyDecision.workflowStatus,
+        safetyEventId: createdSafetyEventId || null,
+        crisisResources: safetyDecision.crisisResources,
+        offerReferral,
+        automatedSafetyProtocol: isAutomatedSafetyProtocol,
+      },
+    });
+  } catch {
+    return NextResponse.json(
+      {
+        error: 'Something went wrong while processing your message. Please try again.',
+        errorAr: 'حدث خطأ غير متوقع أثناء معالجة رسالتك. يرجى المحاولة مرة أخرى.',
+      },
+      { status: 500 }
+    );
+  }
 }

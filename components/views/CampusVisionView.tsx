@@ -45,11 +45,13 @@ export default function CampusVisionView() {
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const analyzeAbortRef = useRef<AbortController | null>(null);
 
   const [activeTab, setActiveTab] = useState<'report' | 'my-reports'>('report');
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [title, setTitle] = useState('');
@@ -63,9 +65,9 @@ export default function CampusVisionView() {
 
   const decodedRoom = decodeAsuClassroom(room);
 
-  // Clean up camera stream on unmount
   useEffect(() => {
     return () => {
+      analyzeAbortRef.current?.abort();
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
@@ -106,16 +108,46 @@ export default function CampusVisionView() {
     }
   };
 
+  const compressImageForVision = async (
+    rawDataUrl: string,
+    fallbackMime: string
+  ): Promise<{ dataUrl: string; mimeType: string }> => {
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new window.Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = rawDataUrl;
+      });
+      const maxDim = 1024;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const targetW = Math.max(1, Math.round((img.naturalWidth || 1024) * scale));
+      const targetH = Math.max(1, Math.round((img.naturalHeight || 768) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { dataUrl: rawDataUrl, mimeType: fallbackMime || 'image/jpeg' };
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      return { dataUrl: canvas.toDataURL('image/jpeg', 0.82), mimeType: 'image/jpeg' };
+    } catch {
+      return { dataUrl: rawDataUrl, mimeType: fallbackMime || 'image/jpeg' };
+    }
+  };
+
   const captureFromCamera = async () => {
     if (!videoRef.current) return;
     const video = videoRef.current;
+    const srcW = video.videoWidth || 1280;
+    const srcH = video.videoHeight || 720;
+    const scale = Math.min(1, 1024 / Math.max(srcW, srcH));
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
     stopCamera();
     setImagePreviewUrl(dataUrl);
     await analyzePhotoWithAi(dataUrl, 'image/jpeg');
@@ -124,17 +156,32 @@ export default function CampusVisionView() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
     const reader = new FileReader();
     reader.onloadend = async () => {
-      const base64String = reader.result as string;
-      setImagePreviewUrl(base64String);
-      await analyzePhotoWithAi(base64String, file.type);
+      const rawDataUrl = reader.result as string;
+      const compressed = await compressImageForVision(rawDataUrl, file.type);
+      setImagePreviewUrl(compressed.dataUrl);
+      await analyzePhotoWithAi(compressed.dataUrl, compressed.mimeType);
     };
     reader.readAsDataURL(file);
   };
 
   const analyzePhotoWithAi = async (base64Data: string, mimeType: string) => {
+    analyzeAbortRef.current?.abort();
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 20_000);
+
     setIsAnalyzingImage(true);
+    setAnalysisError(null);
+    setAiClassification(undefined);
+
     try {
       const res = await fetch('/api/campus-vision/analyze', {
         method: 'POST',
@@ -142,26 +189,45 @@ export default function CampusVisionView() {
         body: JSON.stringify({
           imageBase64: base64Data,
           mimeType,
-          userPrompt: 'Diagnose this campus facility or classroom issue.',
+          userPrompt: 'Diagnose this campus facility or classroom issue and read any visible room code.',
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (data) {
-        if (!title) setTitle(data.detectedObject || '');
-        if (!description) setDescription(data.reasoning || '');
-        if (data.category && CATEGORIES.includes(data.category)) setCategory(data.category);
-        if (data.priority && PRIORITIES.includes(data.priority)) setPriority(data.priority);
-        setAiClassification({
-          detectedObject: data.detectedObject || 'Facility Issue',
-          confidence: data.confidence || 0.9,
-          recommendedDepartment: data.recommendedDepartment || 'University Maintenance',
-          reasoning: data.reasoning || '',
-        });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) {
+        const msg =
+          data?.error || 'Could not analyze the image right now. You can enter the details manually.';
+        setAnalysisError(msg);
+        showToast(msg);
+        return;
       }
-    } catch {
-      // ignore if offline or AI key unavailable
+
+      if (data.detectedObject) setTitle(data.detectedObject);
+      if (data.reasoning) setDescription(data.reasoning);
+      if (data.category && CATEGORIES.includes(data.category)) setCategory(data.category);
+      if (data.priority && PRIORITIES.includes(data.priority)) setPriority(data.priority);
+      if (typeof data.detectedRoom === 'string' && data.detectedRoom.trim() && !room.trim()) {
+        setRoom(data.detectedRoom.trim());
+      }
+      setAiClassification({
+        detectedObject: data.detectedObject || 'Facility Issue',
+        confidence: data.confidence || 0.9,
+        recommendedDepartment: data.recommendedDepartment || 'University Maintenance',
+        reasoning: data.reasoning || '',
+      });
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError' && !timedOut) return;
+      const msg = timedOut
+        ? 'Image analysis took too long. You can fill in the form manually and submit.'
+        : 'Could not reach the analysis service. You can still fill in the details manually.';
+      setAnalysisError(msg);
+      showToast(msg);
     } finally {
-      setIsAnalyzingImage(false);
+      clearTimeout(timeoutId);
+      if (analyzeAbortRef.current === controller) {
+        setIsAnalyzingImage(false);
+      }
     }
   };
 
@@ -212,59 +278,51 @@ export default function CampusVisionView() {
 
   return (
     <div className="space-y-6 pb-8 animate-in fade-in duration-200">
-      {/* Header */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#101525] via-[#141C2D] to-[#15233D] border border-cyan-500/25 p-5 sm:p-7">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-bold">
-              <Camera className="w-3.5 h-3.5" />
-              <span>Direct Campus Problem Reporting</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              Report a Problem
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-              Capture a photo directly with your camera or upload an image with the room number; reports are sent directly to campus administration with your student name.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveTab('report')}
-              className={`px-4 h-10 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                activeTab === 'report'
-                  ? 'bg-cyan-500 text-black'
-                  : 'bg-white/5 text-slate-300 border border-white/10'
-              }`}
-            >
-              New Report
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('my-reports')}
-              className={`px-4 h-10 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center gap-1.5 ${
-                activeTab === 'my-reports'
-                  ? 'bg-cyan-500 text-black'
-                  : 'bg-white/5 text-slate-300 border border-white/10'
-              }`}
-            >
-              <span>My Reports</span>
-              <span className="font-mono px-1.5 py-0.5 rounded bg-black/20 text-[10px]">
-                {myReports.length}
-              </span>
-            </button>
-          </div>
+      {/* Clean Header */}
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">Report a Problem</h2>
+          <p className="text-sm text-[#64748B] mt-0.5">
+            Snap or upload a photo with the room number to notify campus facilities.
+          </p>
         </div>
-      </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#E9EEF5] shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('report')}
+            className={`px-4 h-9 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+              activeTab === 'report'
+                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            New Report
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('my-reports')}
+            className={`px-4 h-9 rounded-lg text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5 ${
+              activeTab === 'my-reports'
+                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            <span>My Reports</span>
+            <span className="font-mono text-[11px] text-[#0284C7] font-semibold tabular-nums">
+              {myReports.length}
+            </span>
+          </button>
+        </div>
+      </header>
 
       {activeTab === 'report' ? (
         <form onSubmit={handleSubmitReport} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Camera / Upload Section */}
           <div className="lg:col-span-5 space-y-4">
-            <div className="bg-[#141C2D] border border-white/10 rounded-3xl p-5 space-y-4">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <Camera className="w-4 h-4 text-cyan-400" />
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+              <h2 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
+                <Camera className="w-4 h-4" />
                 <span>Problem Photo (Camera or Upload)</span>
               </h2>
 
@@ -278,7 +336,7 @@ export default function CampusVisionView() {
 
               {isCameraOpen ? (
                 <div className="space-y-3">
-                  <div className="relative rounded-2xl overflow-hidden bg-black aspect-video border border-cyan-500/40">
+                  <div className="relative rounded-xl overflow-hidden bg-[#1A2433] aspect-video border border-[#DCE4EF]">
                     <video
                       ref={videoRef}
                       autoPlay
@@ -291,7 +349,7 @@ export default function CampusVisionView() {
                     <button
                       type="button"
                       onClick={captureFromCamera}
-                      className="flex-1 h-11 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                      className="flex-1 h-11 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Aperture className="w-4 h-4" />
                       <span>Capture Snapshot</span>
@@ -299,14 +357,14 @@ export default function CampusVisionView() {
                     <button
                       type="button"
                       onClick={stopCamera}
-                      className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold cursor-pointer"
+                      className="h-11 px-4 rounded-xl bg-[#F7F9FC] hover:bg-[#E6EEF8] border border-[#DCE4EF] text-[#475569] text-xs font-semibold cursor-pointer"
                     >
                       Cancel
                     </button>
                   </div>
                 </div>
               ) : imagePreviewUrl ? (
-                <div className="relative rounded-2xl overflow-hidden border border-cyan-500/40 aspect-video bg-black">
+                <div className="relative rounded-xl overflow-hidden border border-[#E2E8F0] aspect-video bg-[#F7F9FC]">
                   <Image
                     src={imagePreviewUrl}
                     alt="Problem Photo"
@@ -315,18 +373,21 @@ export default function CampusVisionView() {
                     referrerPolicy="no-referrer"
                   />
                   {isAnalyzingImage && (
-                    <div className="absolute inset-0 bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-cyan-300 z-10">
+                    <div className="absolute inset-0 bg-[#0284C7]/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white z-10">
                       <Loader2 className="w-7 h-7 animate-spin" />
-                      <span className="text-xs font-bold">Analyzing image...</span>
+                      <span className="text-xs font-semibold">Analyzing image...</span>
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={() => {
+                      analyzeAbortRef.current?.abort();
+                      setIsAnalyzingImage(false);
+                      setAnalysisError(null);
                       setImagePreviewUrl(null);
                       setAiClassification(undefined);
                     }}
-                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/75 text-rose-300 border border-rose-500/40 cursor-pointer"
+                    className="absolute top-2 right-2 z-20 p-1.5 rounded-lg bg-white/95 text-[#BE123C] border border-[#FECDD3] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -336,162 +397,154 @@ export default function CampusVisionView() {
                   <button
                     type="button"
                     onClick={startLiveCamera}
-                    className="p-5 rounded-2xl border-2 border-dashed border-cyan-500/40 hover:border-cyan-400 bg-cyan-500/5 hover:bg-cyan-500/10 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-all"
+                    className="p-5 rounded-xl border-2 border-dashed border-[#DCE4EF] hover:border-[#0284C7] bg-[#F7F9FC] hover:bg-[#EEF3F9] flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors"
                   >
-                    <Video className="w-7 h-7 text-cyan-400" />
-                    <span className="text-xs font-bold text-white">Open Camera</span>
-                    <span className="text-[10px] text-slate-400">Live Capture</span>
+                    <Video className="w-7 h-7 text-[#0F172A]" />
+                    <span className="text-xs font-bold text-[#0F172A]">Open Camera</span>
+                    <span className="text-[10px] text-[#64748B]">Live Capture</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => uploadInputRef.current?.click()}
-                    className="p-5 rounded-2xl border-2 border-dashed border-purple-500/40 hover:border-purple-400 bg-purple-500/5 hover:bg-purple-500/10 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-all"
+                    className="p-5 rounded-xl border-2 border-dashed border-[#DCE4EF] hover:border-[#0284C7] bg-[#F7F9FC] hover:bg-[#EEF3F9] flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors"
                   >
-                    <Upload className="w-7 h-7 text-purple-400" />
-                    <span className="text-xs font-bold text-white">Upload Image</span>
-                    <span className="text-[10px] text-slate-400">From Gallery</span>
+                    <Upload className="w-7 h-7 text-[#0F172A]" />
+                    <span className="text-xs font-bold text-[#0F172A]">Upload Image</span>
+                    <span className="text-[10px] text-[#64748B]">From Gallery</span>
                   </button>
                 </div>
               )}
 
+              {analysisError && !isAnalyzingImage && (
+                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-xs text-[#BE123C]">
+                  {analysisError}
+                </div>
+              )}
+
               {aiClassification && (
-                <div className="p-3.5 rounded-2xl bg-cyan-950/30 border border-cyan-500/30 text-xs space-y-1">
-                  <div className="font-bold text-cyan-300 flex items-center gap-1.5">
+                <div className="p-3.5 rounded-xl bg-[#EEF3F9] border border-[#E2E8F0] text-xs space-y-1">
+                  <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>AI Analysis:</span>
+                    <span>Detected Issue</span>
                   </div>
-                  <div className="text-white font-semibold">{aiClassification.detectedObject}</div>
+                  <div className="text-[#0F172A] font-semibold">{aiClassification.detectedObject}</div>
                 </div>
               )}
             </div>
 
-            <div className="bg-[#141C2D] border border-white/10 rounded-2xl p-4 text-xs text-slate-300 space-y-1">
-              <div className="text-[11px] font-bold text-cyan-300 uppercase tracking-wider">
+            <div className="bg-[#F7F9FC] border border-[#E2E8F0] rounded-2xl p-4 text-xs text-[#475569] space-y-1">
+              <div className="text-[11px] font-bold text-[#0F172A] uppercase tracking-wider">
                 Reporter Identity
               </div>
-              <div className="font-semibold text-white">
-                {student.fullName} · ID {student.universityId}
+              <div className="font-semibold text-[#0F172A]">
+                {student.fullName} · ID <span className="font-mono">{student.universityId}</span>
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#64748B]">
                 Reports are logged under your official ASU student profile for faster maintenance follow-up.
               </p>
             </div>
           </div>
 
           {/* Right: Details Form */}
-          <div className="lg:col-span-7 bg-[#141C2D] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-4 text-xs">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-cyan-400" />
+          <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-2xl p-5 sm:p-6 space-y-4 text-xs">
+            <h2 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
+              <MapPin className="w-4 h-4" />
               <span>Problem Details & Location</span>
             </h2>
 
             <div>
-              <label className="font-semibold text-slate-300 block mb-1">
-                Problem Title *
-              </label>
+              <label className="font-semibold text-[#0F172A] block mb-1">Problem Title *</label>
               <input
                 type="text"
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Broken projector or AC malfunction"
-                className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                className="w-full h-11 px-3.5 rounded-xl bg-white border border-[#DCE4EF] text-sm text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
               />
             </div>
 
             <div>
-              <label className="font-semibold text-slate-300 block mb-1">
-                Description *
-              </label>
+              <label className="font-semibold text-[#0F172A] block mb-1">Description *</label>
               <textarea
                 rows={3}
                 required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Describe the issue clearly..."
-                className="w-full p-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                className="w-full p-3 rounded-xl bg-white border border-[#DCE4EF] text-sm text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="font-semibold text-slate-300 block mb-1">
-                  Room Number
-                </label>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-3">
+                <label className="font-semibold text-[#0F172A] block mb-1">Room Number</label>
                 <input
                   type="text"
                   value={room}
                   onChange={(e) => setRoom(e.target.value)}
                   placeholder="7106 / 1B12"
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] font-mono focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-300 block mb-1">
-                  Building
-                </label>
+              <div className="sm:col-span-6">
+                <label className="font-semibold text-[#0F172A] block mb-1">Building</label>
                 <select
                   value={building}
                   onChange={(e) => setBuilding(e.target.value)}
-                  className="w-full h-10 px-2.5 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
                 >
                   {ASU_BUILDINGS.map((b) => (
-                    <option key={b.code} value={`Bldg ${b.code} — ${b.nameEn}`} className="bg-[#101525]">
+                    <option key={b.code} value={`Bldg ${b.code} — ${b.nameEn}`}>
                       {b.code} · {b.nameEn}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-300 block mb-1">
-                  Floor
-                </label>
+              <div className="sm:col-span-3">
+                <label className="font-semibold text-[#0F172A] block mb-1">Floor</label>
                 <input
                   type="text"
                   value={floor}
                   onChange={(e) => setFloor(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
             </div>
 
             {decodedRoom.isValid && (
-              <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300">
+              <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-medium text-[#047857]">
                 {decodedRoom.summaryEn}
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">
-                  Category
-                </label>
+                <label className="font-semibold text-[#0F172A] block mb-1">Category</label>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as IncidentCategory)}
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
                 >
                   {CATEGORIES.map((c) => (
-                    <option key={c} value={c} className="bg-[#101525]">
+                    <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">
-                  Priority
-                </label>
+                <label className="font-semibold text-[#0F172A] block mb-1">Priority</label>
                 <select
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as IncidentPriority)}
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
                 >
                   {PRIORITIES.map((p) => (
-                    <option key={p} value={p} className="bg-[#101525]">
+                    <option key={p} value={p}>
                       {p}
                     </option>
                   ))}
@@ -502,7 +555,7 @@ export default function CampusVisionView() {
             <button
               type="submit"
               disabled={isSubmitting || isAnalyzingImage}
-              className="w-full h-12 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full h-11 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>
@@ -521,28 +574,28 @@ export default function CampusVisionView() {
       ) : (
         <div className="space-y-4">
           {myReports.length === 0 ? (
-            <div className="p-10 rounded-3xl bg-[#141C2D] border border-white/10 text-center space-y-2">
-              <Clock className="w-8 h-8 text-slate-500 mx-auto" />
-              <p className="text-xs text-slate-400">You have not submitted any reports yet.</p>
+            <div className="p-10 rounded-2xl bg-white border border-[#E2E8F0] text-center space-y-2">
+              <Clock className="w-8 h-8 text-[#64748B] mx-auto" />
+              <p className="text-xs text-[#64748B]">You have not submitted any reports yet.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {myReports.map((inc) => (
                 <div
                   key={inc.incidentId}
-                  className="p-4 rounded-2xl bg-[#141C2D] border border-white/10 space-y-2 text-xs"
+                  className="p-5 rounded-2xl bg-white border border-[#E2E8F0] space-y-2.5 text-xs"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] text-cyan-400 font-bold">
+                    <span className="font-mono text-[10px] text-[#64748B] font-bold">
                       #{inc.incidentId}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300">
+                    <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
                       {inc.status}
                     </span>
                   </div>
-                  <h3 className="text-sm font-bold text-white">{inc.title}</h3>
-                  <p className="text-slate-400 line-clamp-2">{inc.description}</p>
-                  <div className="text-[11px] text-cyan-300">
+                  <h3 className="text-sm font-bold text-[#0F172A]">{inc.title}</h3>
+                  <p className="text-[#475569] line-clamp-2 leading-relaxed">{inc.description}</p>
+                  <div className="text-[11px] font-semibold text-[#0F172A] pt-1">
                     {inc.building} · {inc.room}
                   </div>
                 </div>

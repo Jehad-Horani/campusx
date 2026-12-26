@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { useStore, ActiveView } from '@/lib/store';
 import {
   LayoutDashboard,
@@ -11,22 +12,12 @@ import {
   Users,
   Camera,
   HeartHandshake,
-  Bot,
   Settings,
   LogOut,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 
 export function Sidebar() {
-  const {
-    activeView,
-    setActiveView,
-    t,
-    student,
-    isOffline,
-    logoutStudent,
-  } = useStore();
+  const { activeView, setActiveView, t, student, logoutStudent } = useStore();
 
   const navSection = (
     label: string,
@@ -34,41 +25,33 @@ export function Sidebar() {
       id: ActiveView;
       label: string;
       icon: React.ComponentType<{ className?: string }>;
-      badge?: string;
-      badgeColor?: string;
     }>
   ) => (
-    <div className="mb-5">
-      <div className="px-3 mb-2 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+    <div className="mb-6">
+      <div className="px-3 mb-2 text-xs font-medium text-[#7C8EA6]">
         {label}
       </div>
       <div className="space-y-1">
         {items.map((item) => {
           const Icon = item.icon;
           const isActive = activeView === item.id;
+
           return (
             <button
               key={item.id}
               onClick={() => setActiveView(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] transition-colors cursor-pointer ${
                 isActive
-                  ? 'bg-gradient-to-r from-cyan-950/70 to-purple-950/40 text-cyan-300 border border-cyan-500/30 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-white/5'
+                  ? 'bg-white/10 text-white font-semibold'
+                  : 'text-[#A8B8CC] hover:text-white hover:bg-white/[0.05] font-medium'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
-                <span className="truncate">{item.label}</span>
-              </div>
-              {item.badge && (
-                <span
-                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                    item.badgeColor || 'bg-cyan-500/20 text-cyan-300'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
+              <Icon
+                className={`w-4 h-4 shrink-0 ${
+                  isActive ? 'text-[#38BDF8]' : 'text-[#7C8EA6]'
+                }`}
+              />
+              <span className="truncate">{item.label}</span>
             </button>
           );
         })}
@@ -77,67 +60,87 @@ export function Sidebar() {
   );
 
   return (
-    <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-white/10 bg-[#080B14]/90 p-4 min-h-[calc(100vh-4rem)] justify-between select-none">
-      <div className="overflow-y-auto pr-1">
-        {navSection('Main Menu', [
-          { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
-          { id: 'campus-mode', label: t.nav.campusMode, icon: Navigation, badge: 'ASU', badgeColor: 'bg-cyan-500/20 text-cyan-300' },
-          { id: 'courses', label: t.nav.courses, icon: BookOpen },
-          { id: 'schedule', label: t.nav.schedule, icon: Calendar },
-          { id: 'recommended-courses', label: t.nav.recommendedCourses, icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-500/20 text-purple-300' },
-        ])}
+    <aside className="hidden lg:flex flex-col w-64 shrink-0 bg-[#0F1F38] text-white px-4 py-6 sticky top-0 h-screen justify-between select-none">
+      <div className="flex flex-col min-h-0 flex-1">
+        <button
+          onClick={() => setActiveView('dashboard')}
+          className="px-2 pb-5 mb-6 border-b border-white/10 flex flex-col items-start gap-1 text-start cursor-pointer focus-visible:outline-none"
+        >
+          <Image
+            src="/assets/aistudio/LOGO_bc48159f.png"
+            alt="CampusX Logo"
+            width={132}
+            height={36}
+            className="h-8 w-auto object-contain"
+            priority
+          />
+          <span className="text-[11px] text-[#7C8EA6] font-medium">
+            Applied Science Private University
+          </span>
+        </button>
 
-        {navSection('Campus Services', [
-          { id: 'community', label: t.nav.communityHub, icon: Users },
-          { id: 'campus-vision', label: t.nav.problemReport, icon: Camera },
-        ])}
+        <div className="overflow-y-auto flex-1 pr-1">
+          {navSection('Main', [
+            { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
+            { id: 'campus-mode', label: t.nav.campusMode, icon: Navigation },
+            { id: 'courses', label: t.nav.courses, icon: BookOpen },
+            { id: 'schedule', label: t.nav.schedule, icon: Calendar },
+            {
+              id: 'recommended-courses',
+              label: t.nav.recommendedCourses,
+              icon: Sparkles,
+            },
+          ])}
 
-        {navSection('Coming Soon', [
-          { id: 'ai-assistant', label: t.nav.aiAssistant, icon: Bot, badge: 'Soon', badgeColor: 'bg-white/10 text-slate-300' },
-          { id: 'mental-health', label: t.nav.mentalHealth, icon: HeartHandshake, badge: 'Soon', badgeColor: 'bg-white/10 text-slate-300' },
-        ])}
+          {navSection('Campus', [
+            {
+              id: 'mental-health',
+              label: t.nav.mentalHealth,
+              icon: HeartHandshake,
+            },
+            { id: 'community', label: t.nav.communityHub, icon: Users },
+            { id: 'campus-vision', label: t.nav.problemReport, icon: Camera },
+          ])}
+        </div>
       </div>
 
-      {/* Footer Area */}
-      <div className="pt-4 border-t border-white/10 space-y-3">
-        <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
-          <div className="flex items-center gap-1.5">
-            {isOffline ? (
-              <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-            ) : (
-              <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-            )}
-            <span>{isOffline ? t.status.offline : t.status.online}</span>
+      {/* Footer Account Block (Strictly student-only — zero Admin/Counselor links) */}
+      <div className="pt-4 border-t border-white/10 space-y-2">
+        <button
+          onClick={() => setActiveView('profile')}
+          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.06] text-start transition-colors cursor-pointer"
+        >
+          <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-xs font-semibold text-[#38BDF8] shrink-0">
+            {student.fullName.charAt(0).toUpperCase()}
           </div>
-          <span className="font-mono text-[10px] text-slate-500">{student.universityId}</span>
-        </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white truncate">
+              {student.fullName}
+            </div>
+            <div className="text-[11px] text-[#7C8EA6] font-mono tabular-nums truncate">
+              {student.universityId}
+            </div>
+          </div>
+        </button>
 
-        <div className="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5 gap-1">
-          <button
-            onClick={() => setActiveView('profile')}
-            className="flex items-center gap-2.5 text-start truncate flex-1 focus:outline-none cursor-pointer"
-          >
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-cyan-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
-              {student.fullName.charAt(0)}
-            </div>
-            <div className="truncate">
-              <div className="text-xs font-semibold text-white truncate">{student.fullName}</div>
-              <div className="text-[10px] text-slate-400 truncate">{student.major}</div>
-            </div>
-          </button>
+        <div className="flex items-center gap-1.5">
           <button
             onClick={() => setActiveView('settings')}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
-            title={t.nav.settings}
+            className={`flex-1 h-8 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeView === 'settings'
+                ? 'bg-white/10 text-white font-semibold'
+                : 'text-[#A8B8CC] hover:bg-white/[0.06] hover:text-white'
+            }`}
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-3.5 h-3.5" />
+            <span>Settings</span>
           </button>
           <button
             onClick={logoutStudent}
-            className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
-            title={t.nav.signOut}
+            className="flex-1 h-8 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 text-[#A8B8CC] hover:text-[#FDA4AF] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
           </button>
         </div>
       </div>

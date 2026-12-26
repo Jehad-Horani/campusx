@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useStore } from '@/lib/store';
-import { Sparkles, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 
 export function ToastNotification() {
   const { toastMessage } = useStore();
@@ -10,13 +10,9 @@ export function ToastNotification() {
   if (!toastMessage) return null;
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm rounded-2xl bg-[#141C2D]/95 border border-cyan-500/40 p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom-5 duration-200">
-      <div className="w-8 h-8 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0">
-        <Sparkles className="w-4 h-4" />
-      </div>
-      <div className="text-xs font-medium text-white leading-relaxed">
-        {toastMessage}
-      </div>
+    <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm rounded-xl bg-[#0D1628] text-white border border-white/10 px-4 py-3 shadow-lg flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200">
+      <CheckCircle2 className="w-4 h-4 text-[#38BDF8] shrink-0" />
+      <div className="text-xs font-medium leading-relaxed">{toastMessage}</div>
     </div>
   );
 }

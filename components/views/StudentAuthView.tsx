@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { ASU_BUILDINGS } from '@/lib/asu-campus';
 import {
@@ -16,21 +15,39 @@ import {
   Building2,
   Hash,
   AlertCircle,
+  CheckCircle2,
   Loader2,
+  ArrowLeft,
+  Compass,
+  Calendar,
+  HeartHandshake,
+  Eye,
+  EyeOff,
   ShieldCheck,
-  Database,
 } from 'lucide-react';
 
-export function StudentAuthView() {
-  const { loginStudent, registerStudent, supabaseConnected } = useStore();
+type AuthMode = 'login' | 'signup' | 'forgot';
 
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+export function StudentAuthView() {
+  const { loginStudent, registerStudent, requestPasswordReset } = useStore();
+
+  const [mode, setMode] = useState<AuthMode>('login');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   // Login state
   const [identifier, setIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+
+  // Email-free direct password reset state (2-step: verify account -> set new password)
+  const [resetUniversityId, setResetUniversityId] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetPhone, setResetPhone] = useState('');
+  const [verifiedResetToken, setVerifiedResetToken] = useState<string | null>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
 
   // Sign up state
   const academicFaculties = ASU_BUILDINGS.filter((b) => b.category === 'academic');
@@ -45,27 +62,131 @@ export function StudentAuthView() {
   const [academicYear, setAcademicYear] = useState(1);
   const [signupPassword, setSignupPassword] = useState('');
 
+  const switchMode = (next: AuthMode) => {
+    setMode(next);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (next !== 'forgot') {
+      setVerifiedResetToken(null);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
     setIsSubmitting(true);
     try {
       const res = await loginStudent(identifier, loginPassword);
       if (!res.ok) {
-        setErrorMsg(res.error || 'Login failed');
+        setErrorMsg(res.error || 'Invalid credentials.');
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const handleVerifyIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await requestPasswordReset({
+        universityId: resetUniversityId,
+        email: resetEmail,
+        phoneNumber: resetPhone,
+      });
+      if (!res.ok || !res.resetToken) {
+        setErrorMsg(
+          res.error || 'Could not verify your account details. Please check your information.'
+        );
+      } else {
+        setVerifiedResetToken(res.resetToken);
+        setSuccessMsg('Account verified. Set your new password below.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetPasswordRules = [
+    { label: '8+ characters', ok: resetNewPassword.length >= 8 },
+    { label: 'Uppercase letter', ok: /[A-Z]/.test(resetNewPassword) },
+    { label: 'Lowercase letter', ok: /[a-z]/.test(resetNewPassword) },
+    { label: 'Number', ok: /\d/.test(resetNewPassword) },
+    {
+      label: 'Passwords match',
+      ok: resetNewPassword.length > 0 && resetNewPassword === resetConfirmPassword,
+    },
+  ];
+
+  const handleCompleteDirectReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting || !verifiedResetToken) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!resetPasswordRules.every((r) => r.ok)) {
+      setErrorMsg('Please satisfy all password requirements and ensure both passwords match.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/student/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: verifiedResetToken,
+          newPassword: resetNewPassword,
+          confirmPassword: resetConfirmPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Could not update your password. Please verify again.');
+        if (data.reason === 'expired' || data.reason === 'used' || data.reason === 'invalid') {
+          setVerifiedResetToken(null);
+        }
+        return;
+      }
+
+      setVerifiedResetToken(null);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetUniversityId('');
+      setResetEmail('');
+      setResetPhone('');
+      setMode('login');
+      setSuccessMsg('Your password has been updated. You can now sign in with your new password.');
+    } catch {
+      setErrorMsg('Network error while updating password. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const signupRules = [
+    { label: '8+ characters', ok: signupPassword.length >= 8 },
+    { label: 'Uppercase letter', ok: /[A-Z]/.test(signupPassword) },
+    { label: 'Lowercase letter', ok: /[a-z]/.test(signupPassword) },
+    { label: 'Number', ok: /\d/.test(signupPassword) },
+  ];
+
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMsg(null);
-    if (signupPassword.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
+    setSuccessMsg(null);
+    if (!signupRules.every((r) => r.ok)) {
+      setErrorMsg(
+        'Please choose a password with at least 8 characters, uppercase, lowercase, and a number.'
+      );
       return;
     }
     setIsSubmitting(true);
@@ -81,160 +202,250 @@ export function StudentAuthView() {
         password: signupPassword,
       });
       if (!res.ok) {
-        setErrorMsg(res.error || 'Registration failed');
+        setErrorMsg(res.error || 'Registration failed.');
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const fillDemoStudent = () => {
-    setMode('login');
-    setIdentifier('202110482');
-    setLoginPassword('demo123');
-    setErrorMsg(null);
-  };
+  const inputClass =
+    'w-full h-12 sm:h-11 rounded-xl bg-white border border-[#DCE4EF] text-[15px] sm:text-sm text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 transition-colors';
+  const compactInputClass =
+    'w-full h-11 sm:h-10 rounded-xl bg-white border border-[#DCE4EF] text-sm sm:text-xs text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 transition-colors';
 
   return (
-    <div
-      dir="ltr"
-      className="min-h-screen bg-[#080B14] text-[#F5F7FF] flex flex-col justify-between p-4 sm:p-6 relative overflow-hidden"
-    >
-      {/* Ambient glows */}
-      <div className="absolute -top-32 -right-32 w-96 h-96 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-32 -left-32 w-96 h-96 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
+    <div dir="ltr" className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex flex-col lg:grid lg:grid-cols-12">
+      {/* Compact Mobile & Tablet Midnight Brand Header — keeps Sign In above the fold */}
+      <header className="lg:hidden bg-[#0F1F38] text-[#F1F5F9] px-5 pt-7 pb-14 relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-16 -right-16 w-56 h-56 rounded-full bg-[#0284C7]/15 blur-3xl"
+        />
+        <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center space-y-2.5">
+          <Image
+            src="/assets/aistudio/LOGO_bc48159f.png"
+            alt="CampusX Logo"
+            width={168}
+            height={46}
+            referrerPolicy="no-referrer"
+            className="h-9 w-auto object-contain"
+            priority
+          />
+          <p className="text-xs text-[#94A3B8]">
+            Applied Science Private University · Student Workspace
+          </p>
+          <p className="text-sm font-medium text-[#E2E8F0] leading-snug max-w-xs [text-wrap:balance]">
+            Lectures, campus navigation, and wellbeing support in one calm space.
+          </p>
+        </div>
+      </header>
 
-      {/* Top minimal bar */}
-      <header className="relative z-10 max-w-5xl w-full mx-auto flex items-center justify-between gap-3 py-2">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl overflow-hidden bg-white/5 border border-white/10 p-1 flex items-center justify-center">
-            <Image
-              src="/assets/aistudio/LOGO_bc48159f.png"
-              alt="CampusX Logo"
-              width={36}
-              height={36}
-              className="object-contain"
-              priority
-            />
+      {/* Desktop Left Signature CampusX Midnight Brand Panel — Preserved verbatim */}
+      <section className="hidden lg:flex lg:col-span-5 bg-[#0F1F38] text-[#F1F5F9] p-8 sm:p-12 lg:p-14 flex-col justify-between gap-10">
+        <div className="relative z-10 space-y-2">
+          <Image
+            src="/assets/aistudio/LOGO_bc48159f.png"
+            alt="CampusX Logo"
+            width={168}
+            height={46}
+            referrerPolicy="no-referrer"
+            className="h-10 sm:h-11 w-auto object-contain"
+            priority
+          />
+          <div className="text-xs text-[#94A3B8]">Applied Science Private University</div>
+        </div>
+
+        <div className="relative z-10 space-y-8 max-w-md">
+          <div className="space-y-3">
+            <p className="text-xs font-semibold tracking-wide text-[#38BDF8]">
+              Student Workspace
+            </p>
+            <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight leading-[1.18] [text-wrap:balance]">
+              University life, thoughtfully organized.
+            </h1>
+            <p className="text-sm text-[#94A3B8] leading-relaxed">
+              Navigate ASU buildings with live distance tracking, keep lectures and deadlines on schedule, and access private wellbeing support in one calm space.
+            </p>
           </div>
-          <div>
-            <div className="font-extrabold text-lg text-white tracking-tight leading-none flex items-center gap-1.5">
-              <span>Campus<span className="text-cyan-400">X</span></span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                ASU
-              </span>
+
+          {/* Open borderless feature list with hairline dividers */}
+          <div className="divide-y divide-white/[0.08] border-t border-white/[0.08]">
+            <div className="py-4 flex items-start gap-3.5">
+              <Compass className="w-4 h-4 text-[#38BDF8] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-[#F1F5F9]">Live Campus Navigation</div>
+                <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
+                  Walking distance estimates, classroom decoding, and live ASU weather.
+                </p>
+              </div>
             </div>
-            <div className="text-[11px] text-slate-400 mt-0.5">
-              Applied Science Private University
+
+            <div className="py-4 flex items-start gap-3.5">
+              <Calendar className="w-4 h-4 text-[#38BDF8] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-[#F1F5F9]">Courses & Deadlines</div>
+                <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
+                  Automatic conflict checks, timely reminders, and curated learning picks.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-4 flex items-start gap-3.5">
+              <HeartHandshake className="w-4 h-4 text-[#38BDF8] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-[#F1F5F9]">Private Wellbeing Space</div>
+                <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
+                  Bilingual, encrypted support and confidential campus counseling requests.
+                </p>
+              </div>
             </div>
           </div>
         </div>
 
-        <Link
-          href="/admin"
-          className="h-9 px-3.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 text-xs font-semibold text-purple-300 flex items-center gap-1.5 transition-colors"
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Admin Portal</span>
-        </Link>
-      </header>
+        <div className="text-xs text-[#64748B]">
+          Applied Science Private University · Amman, Jordan
+        </div>
+      </section>
 
-      {/* Main Auth Card */}
-      <main className="relative z-10 w-full max-w-md mx-auto my-6">
-        <div className="rounded-3xl bg-[#101525]/95 border border-white/10 shadow-2xl p-5 sm:p-7 space-y-5 backdrop-blur-xl">
-          <div className="text-center space-y-1.5">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              {mode === 'login' ? 'Student Sign In' : 'Create Student Account'}
-            </h1>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              {mode === 'login'
-                ? 'Sign in with your university ID or email to access your ASU schedule and smart tools.'
-                : 'Register your ASU account and upload your current semester schedule.'}
-            </p>
-          </div>
+      {/* Right Clean White Form Card on Alabaster Canvas */}
+      <main className="flex-1 lg:col-span-7 flex flex-col justify-start lg:justify-center items-center px-4 pb-8 pt-0 sm:px-8 lg:py-10 lg:px-16 bg-[#F4F6F9]">
+        <div className="w-full max-w-md -mt-8 lg:mt-0 relative z-10 bg-white rounded-3xl lg:rounded-2xl border border-[#E5EAF1] shadow-[0_14px_34px_-14px_rgba(15,31,56,0.16)] lg:shadow-none p-5 sm:p-8 space-y-5 sm:space-y-6">
+          {mode !== 'forgot' ? (
+            <>
+              <div className="space-y-1">
+                <h2 className="text-[22px] sm:text-3xl font-bold text-[#0F172A] tracking-tight">
+                  {mode === 'login' ? 'Student Sign In' : 'Create Student Account'}
+                </h2>
+                <p className="text-sm text-[#475569] leading-snug">
+                  {mode === 'login'
+                    ? 'Enter your ASU University ID or email to continue.'
+                    : 'Register your ASU student account and set up your timetable.'}
+                </p>
+              </div>
 
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#080B14] border border-white/10">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setErrorMsg(null);
-              }}
-              className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-cyan-500 text-[#080B14] shadow-md shadow-cyan-500/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setErrorMsg(null);
-              }}
-              className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-cyan-500 text-[#080B14] shadow-md shadow-cyan-500/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Sign Up</span>
-            </button>
-          </div>
+              {/* Clean Underline Tab Switcher (Full-width touch targets on mobile) */}
+              <div className="grid grid-cols-2 sm:flex sm:items-center sm:gap-6 border-b border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className={`min-h-[44px] sm:min-h-0 pb-3 pt-1 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
+                    mode === 'login'
+                      ? 'border-[#0284C7] text-[#0F172A]'
+                      : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign In</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('signup')}
+                  className={`min-h-[44px] sm:min-h-0 pb-3 pt-1 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 border-b-2 -mb-px transition-colors cursor-pointer whitespace-nowrap ${
+                    mode === 'signup'
+                      ? 'border-[#0284C7] text-[#0F172A]'
+                      : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Create Account</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="inline-flex items-center gap-1.5 min-h-[36px] text-xs font-medium text-[#475569] hover:text-[#0F172A] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Sign In</span>
+              </button>
+              <div className="space-y-1.5">
+                <h2 className="text-[22px] sm:text-3xl font-bold text-[#0F172A] tracking-tight">
+                  {verifiedResetToken ? 'Set a New Password' : 'Reset Your Password'}
+                </h2>
+                <p className="text-sm text-[#475569] leading-relaxed">
+                  {verifiedResetToken
+                    ? 'Your student identity is verified. Create a new password for your account.'
+                    : 'Verify your student account directly with your University ID, email, and phone number.'}
+                </p>
+              </div>
+            </div>
+          )}
 
-          {/* Error Banner */}
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div className="p-3 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C] text-xs flex items-start gap-2.5 leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {mode === 'login' ? (
-            <form onSubmit={handleLogin} className="space-y-4 text-xs">
+          {successMsg && (
+            <div className="p-3 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] text-xs flex items-start gap-2.5 leading-relaxed">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {mode === 'login' && (
+            <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="font-semibold text-slate-300 block mb-1.5">
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
                   University ID or Email
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute top-3 left-3" />
+                  <Mail className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
                   <input
                     type="text"
                     required
+                    autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="e.g. 202110482 or student@asu.edu.jo"
-                    className="w-full h-11 rounded-xl bg-[#080B14] border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 pl-10 pr-3"
+                    className={`${inputClass} pl-10 pr-3.5`}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1.5">
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-[#334155]">Password</label>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="text-xs font-medium text-[#0284C7] hover:text-[#0369A1] hover:underline py-1 cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute top-3 left-3" />
+                  <Lock className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full h-11 rounded-xl bg-[#080B14] border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 pl-10 pr-3"
+                    placeholder="Enter your password"
+                    className={`${inputClass} pl-10 pr-12`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute top-1/2 -translate-y-1/2 right-1 w-10 h-10 flex items-center justify-center text-[#94A3B8] hover:text-[#0F172A] cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full h-11 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full h-12 sm:h-11 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? (
                   <>
@@ -248,47 +459,191 @@ export function StudentAuthView() {
                   </>
                 )}
               </button>
-
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                <span>Quick test student:</span>
-                <button
-                  type="button"
-                  onClick={fillDemoStudent}
-                  className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
-                >
-                  202110482 / demo123
-                </button>
-              </div>
             </form>
-          ) : (
-            <form onSubmit={handleSignup} className="space-y-3 text-xs">
+          )}
+
+          {mode === 'forgot' && !verifiedResetToken && (
+            <form onSubmit={handleVerifyIdentity} className="space-y-4">
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
+                  University ID
+                </label>
+                <div className="relative">
+                  <Hash className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
+                  <input
+                    type="text"
+                    required
+                    value={resetUniversityId}
+                    onChange={(e) => setResetUniversityId(e.target.value)}
+                    placeholder="e.g. 202110482"
+                    className={`${inputClass} pl-10 pr-3.5 font-mono`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
+                  Registered Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="student@asu.edu.jo"
+                    className={`${inputClass} pl-10 pr-3.5`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
+                  Registered Phone Number
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
+                  <input
+                    type="tel"
+                    required
+                    value={resetPhone}
+                    onChange={(e) => setResetPhone(e.target.value)}
+                    placeholder="079xxxxxxx"
+                    className={`${inputClass} pl-10 pr-3.5 font-mono`}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full h-12 sm:h-11 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-55"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verifying Account...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Verify & Continue</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {mode === 'forgot' && verifiedResetToken && (
+            <form onSubmit={handleCompleteDirectReset} className="space-y-4">
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
+                  New Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="Choose a strong password"
+                    className={`${inputClass} pl-10 pr-12`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute top-1/2 -translate-y-1/2 right-1 w-10 h-10 flex items-center justify-center text-[#94A3B8] hover:text-[#0F172A] cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-[#334155] block mb-1.5">
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3.5" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your new password"
+                    className={`${inputClass} pl-10 pr-3.5`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-1">
+                {resetPasswordRules.map((r) => (
+                  <span
+                    key={r.label}
+                    className={`text-[11px] inline-flex items-center gap-1 ${
+                      r.ok ? 'text-[#059669] font-medium' : 'text-[#64748B]'
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`w-3 h-3 ${r.ok ? 'text-[#059669]' : 'text-[#CBD5E1]'}`}
+                    />
+                    {r.label}
+                  </span>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || !resetPasswordRules.every((r) => r.ok)}
+                className="w-full h-12 sm:h-11 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Updating Password...</span>
+                  </>
+                ) : (
+                  <span>Update Password</span>
+                )}
+              </button>
+            </form>
+          )}
+
+          {mode === 'signup' && (
+            <form onSubmit={handleSignup} className="space-y-3.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Full Name</label>
+                  <label className="font-medium text-[#334155] block mb-1">Full Name</label>
                   <div className="relative">
-                    <User className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                    <User className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                     <input
                       type="text"
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Full Name"
-                      className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                      className={`${compactInputClass} pl-9 pr-3`}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">University ID</label>
+                  <label className="font-medium text-[#334155] block mb-1">University ID</label>
                   <div className="relative">
-                    <Hash className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                    <Hash className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                     <input
                       type="text"
                       required
                       value={universityId}
                       onChange={(e) => setUniversityId(e.target.value)}
                       placeholder="202310455"
-                      className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                      className={`${compactInputClass} font-mono pl-9 pr-3`}
                     />
                   </div>
                 </div>
@@ -296,47 +651,47 @@ export function StudentAuthView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Email</label>
+                  <label className="font-medium text-[#334155] block mb-1">University Email</label>
                   <div className="relative">
-                    <Mail className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                    <Mail className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@asu.edu.jo"
-                      className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                      className={`${compactInputClass} pl-9 pr-3`}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Phone Number</label>
+                  <label className="font-medium text-[#334155] block mb-1">Phone Number</label>
                   <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                    <Phone className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                     <input
                       type="tel"
                       required
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
                       placeholder="079xxxxxxx"
-                      className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                      className={`${compactInputClass} font-mono pl-9 pr-3`}
                     />
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">ASU Faculty</label>
+                <label className="font-medium text-[#334155] block mb-1">ASU Faculty</label>
                 <div className="relative">
-                  <Building2 className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                  <Building2 className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                   <select
                     value={faculty}
                     onChange={(e) => setFaculty(e.target.value)}
-                    className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                    className={`${compactInputClass} pl-9 pr-3`}
                   >
                     {academicFaculties.map((b) => (
-                      <option key={b.code} value={b.nameEn} className="bg-[#101525]">
+                      <option key={b.code} value={b.nameEn}>
                         {b.nameEn} (Bldg {b.code})
                       </option>
                     ))}
@@ -344,31 +699,31 @@ export function StudentAuthView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="font-semibold text-slate-300 block mb-1">Major</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="font-medium text-[#334155] block mb-1">Major</label>
                   <div className="relative">
-                    <GraduationCap className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                    <GraduationCap className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                     <input
                       type="text"
                       required
                       value={major}
                       onChange={(e) => setMajor(e.target.value)}
                       placeholder="Software Engineering"
-                      className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                      className={`${compactInputClass} pl-9 pr-3`}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Year</label>
+                  <label className="font-medium text-[#334155] block mb-1">Year</label>
                   <select
                     value={academicYear}
                     onChange={(e) => setAcademicYear(Number(e.target.value))}
-                    className="w-full h-10 px-2.5 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                    className={`${compactInputClass} px-3`}
                   >
                     {[1, 2, 3, 4, 5, 6].map((y) => (
-                      <option key={y} value={y} className="bg-[#101525]">
+                      <option key={y} value={y}>
                         Year {y}
                       </option>
                     ))}
@@ -377,25 +732,48 @@ export function StudentAuthView() {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Password</label>
+                <label className="font-medium text-[#334155] block mb-1">Password</label>
                 <div className="relative">
-                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute top-3 left-3" />
+                  <Lock className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 left-3" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
-                    minLength={6}
+                    minLength={8}
                     value={signupPassword}
                     onChange={(e) => setSignupPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full h-10 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500 pl-9 pr-3"
+                    placeholder="Min 8 chars, upper, lower & number"
+                    className={`${compactInputClass} pl-9 pr-11`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute top-1/2 -translate-y-1/2 right-0.5 w-10 h-10 flex items-center justify-center text-[#94A3B8] hover:text-[#0F172A] cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2">
+                  {signupRules.map((r) => (
+                    <span
+                      key={r.label}
+                      className={`text-[11px] inline-flex items-center gap-1 ${
+                        r.ok ? 'text-[#059669] font-medium' : 'text-[#64748B]'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-3 h-3 ${r.ok ? 'text-[#059669]' : 'text-[#CBD5E1]'}`}
+                      />
+                      {r.label}
+                    </span>
+                  ))}
                 </div>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full h-11 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-1"
+                className="w-full h-12 sm:h-11 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-55 mt-1"
               >
                 {isSubmitting ? (
                   <>
@@ -405,22 +783,24 @@ export function StudentAuthView() {
                 ) : (
                   <>
                     <UserPlus className="w-4 h-4" />
-                    <span>Create Account & Upload Schedule</span>
+                    <span>Create Account & Continue</span>
                   </>
                 )}
               </button>
             </form>
           )}
         </div>
-      </main>
 
-      {/* Footer note */}
-      <footer className="relative z-10 max-w-5xl w-full mx-auto text-center text-[11px] text-slate-500 flex flex-wrap items-center justify-center gap-3 py-2">
-        <span className="inline-flex items-center gap-1">
-          <Database className="w-3.5 h-3.5 text-cyan-400" />
-          {supabaseConnected ? 'Connected to Supabase DB' : 'Local Storage Fallback (Ready for Supabase)'}
-        </span>
-      </footer>
+        {/* Quiet mobile footer highlights — clean unboxed metadata */}
+        <footer className="lg:hidden mt-6 max-w-md w-full text-center space-y-2 px-2">
+          <p className="text-[11px] font-medium text-[#475569] leading-relaxed">
+            Campus Navigation · Courses & Deadlines · Private Wellbeing
+          </p>
+          <p className="text-[11px] text-[#94A3B8]">
+            Applied Science Private University · Amman, Jordan
+          </p>
+        </footer>
+      </main>
     </div>
   );
 }

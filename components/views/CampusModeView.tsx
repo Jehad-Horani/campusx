@@ -23,7 +23,6 @@ import {
   MapPin,
   Clock,
   Footprints,
-  Compass,
   Search,
   LocateFixed,
   ExternalLink,
@@ -32,7 +31,6 @@ import {
   ZoomOut,
   RotateCcw,
   Route,
-  Sparkles,
   Sun,
   Moon,
   CloudSun,
@@ -44,7 +42,7 @@ import {
   Droplets,
   Wind,
   RefreshCw,
-  Radio,
+  CheckCircle2,
 } from 'lucide-react';
 
 type CategoryFilter = 'all' | AsuBuilding['category'];
@@ -95,8 +93,21 @@ export function CampusModeView() {
   const [buildingSearch, setBuildingSearch] = useState('');
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false);
 
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  React.useEffect(() => {
+    const t0 = setTimeout(() => setNowMs(Date.now()), 0);
+    const interval = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => {
+      clearTimeout(t0);
+      clearInterval(interval);
+    };
+  }, []);
+
   const decodedQuery = decodeAsuClassroom(roomQuery);
-  const nextScheduled = useMemo(() => getNextScheduledCourse(courses), [courses]);
+  const nextScheduled = useMemo(
+    () => (nowMs !== null ? getNextScheduledCourse(courses, new Date(nowMs)) : null),
+    [courses, nowMs]
+  );
   const nextCourse = nextScheduled?.course || courses[0];
   const nextDecoded = nextCourse ? decodeAsuClassroom(nextCourse.classroom) : null;
   const targetBldCode = nextDecoded?.isValid ? nextDecoded.buildingCode : '1';
@@ -181,88 +192,74 @@ export function CampusModeView() {
 
   return (
     <div className="space-y-6 pb-8 animate-in fade-in duration-200">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Clean Header */}
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold text-cyan-400 mb-1 flex items-center gap-1.5">
-            <Compass className="w-3.5 h-3.5" />
-            <span>ASU Real-Time Campus Navigation</span>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+              {t.campusMode.title}
+            </h2>
             {isInsideCampus && (
-              <span className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-bold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                ON CAMPUS
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] text-xs font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                On Campus
               </span>
             )}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-            {t.campusMode.title}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.campusMode.subtitle}</p>
+          <p className="text-sm text-[#64748B] mt-0.5">{t.campusMode.subtitle}</p>
         </div>
 
         {/* Walking Pace Toggle */}
-        <div className="flex items-center gap-1.5 bg-[#141C2D] p-1 rounded-xl border border-white/10 text-xs self-start sm:self-auto">
-          <span className="text-slate-400 px-2">Pace:</span>
+        <div className="flex items-center gap-1 bg-[#E9EEF5] p-1 rounded-xl text-xs self-start sm:self-auto">
+          <span className="text-[#64748B] font-medium px-2.5">Pace</span>
           <button
+            type="button"
             onClick={() => setWalkingSpeed('normal')}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-              walkingSpeed === 'normal' ? 'bg-cyan-500 text-black' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+              walkingSpeed === 'normal'
+                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
             Normal
           </button>
           <button
+            type="button"
             onClick={() => setWalkingSpeed('brisk')}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-              walkingSpeed === 'brisk' ? 'bg-cyan-500 text-black' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+              walkingSpeed === 'brisk'
+                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
             Brisk
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Real-Time ASU Campus Weather + Live Inside-Campus Geofence Banner */}
+      {/* Real-Time ASU Campus Weather + Live Inside-Campus Banner */}
       <motion.div
-        animate={
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25 }}
+        className={`relative overflow-hidden p-5 rounded-2xl border flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 text-xs ${
           isInsideCampus
-            ? {
-                boxShadow: [
-                  '0 0 0 1px rgba(16, 185, 129, 0.35), 0 10px 30px -10px rgba(16, 185, 129, 0.2)',
-                  '0 0 0 1px rgba(34, 211, 238, 0.55), 0 12px 36px -8px rgba(34, 211, 238, 0.3)',
-                  '0 0 0 1px rgba(16, 185, 129, 0.35), 0 10px 30px -10px rgba(16, 185, 129, 0.2)',
-                ],
-              }
-            : undefined
-        }
-        transition={isInsideCampus ? { duration: 3.2, repeat: Infinity, ease: 'easeInOut' } : undefined}
-        className={`relative overflow-hidden p-4 sm:p-5 rounded-3xl border flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 text-xs ${
-          isInsideCampus
-            ? 'bg-gradient-to-r from-emerald-950/60 via-[#0E202B] to-cyan-950/60 border-emerald-400/50'
-            : 'bg-[#101525] border-cyan-500/25'
+            ? 'bg-[#ECFDF5] border-[#A7F3D0]'
+            : 'bg-white border-[#E2E8F0]'
         }`}
       >
-        {isInsideCampus && (
-          <motion.div
-            aria-hidden
-            animate={{ x: ['-100%', '220%'] }}
-            transition={{ duration: 4.8, repeat: Infinity, ease: 'linear' }}
-            className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-emerald-300/12 to-transparent skew-x-12"
-          />
-        )}
-
-        <div className="relative z-10 flex items-start sm:items-center gap-3.5">
+        <div className="flex items-start sm:items-center gap-4">
           <div
             className={`w-14 h-14 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${
               isInsideCampus
-                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
-                : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                ? 'bg-white border-[#A7F3D0] text-[#0F172A]'
+                : 'bg-[#EEF3F9] border-[#E2E8F0] text-[#0F172A]'
             }`}
           >
             <WeatherStatusIcon
               code={campusWeather.weatherCode}
               isDay={campusWeather.isDay}
-              className="w-5 h-5 text-amber-300 mb-0.5"
+              className="w-5 h-5 text-[#0F172A] mb-0.5"
             />
             <span className="font-extrabold font-mono text-sm tabular-nums leading-none">
               {campusWeather.temperatureC}°C
@@ -270,75 +267,71 @@ export function CampusModeView() {
           </div>
 
           <div className="space-y-1">
-            <div className="text-white font-bold flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <div className="text-[#0F172A] font-bold flex flex-wrap items-center gap-2 text-xs sm:text-sm">
               <span>ASU Campus — Shafa Badran, Amman</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-500/30">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EEF3F9] text-[#0F172A] border border-[#E2E8F0]">
                 {campusWeather.condition}
                 {campusWeather.isLive ? ' · Live' : ''}
               </span>
               {campusCheck && (
                 <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-bold border ${
                     campusCheck.inside
-                      ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
-                      : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                      : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
                   }`}
                 >
-                  {campusCheck.inside && <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />}
                   {campusCheck.inside
-                    ? 'You Are Inside ASU Campus'
+                    ? 'Inside ASU Campus'
                     : `${(campusCheck.distanceFromCenterMeters / 1000).toFixed(2)} km away`}
                 </span>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#475569]">
               {typeof campusWeather.feelsLikeC === 'number' && (
                 <span className="font-mono">Feels like {campusWeather.feelsLikeC}°C</span>
               )}
               {typeof campusWeather.humidity === 'number' && (
                 <span className="inline-flex items-center gap-1">
-                  <Droplets className="w-3 h-3 text-cyan-400" />
+                  <Droplets className="w-3 h-3 text-[#0F172A]" />
                   <span>{campusWeather.humidity}% humidity</span>
                 </span>
               )}
               {typeof campusWeather.windKmh === 'number' && (
                 <span className="inline-flex items-center gap-1">
-                  <Wind className="w-3 h-3 text-sky-400" />
+                  <Wind className="w-3 h-3 text-[#0F172A]" />
                   <span>{campusWeather.windKmh} km/h wind</span>
                 </span>
               )}
             </div>
 
-            <p className="text-slate-400 text-[11px]">
+            <p className="text-[#64748B] text-[11px]">
               {campusCheck
                 ? campusCheck.inside
                   ? `Live position pinned on map · Nearest building: Bldg ${campusCheck.nearestBuilding.code} (${campusCheck.nearestBuilding.nameEn}, ${campusCheck.distanceToNearestBuildingMeters} m)`
                   : `Nearest ASU point: Bldg ${campusCheck.nearestBuilding.code} (${campusCheck.nearestBuilding.nameEn}) · ${campusWeather.advisory || ''}`
                 : campusWeather.advisory ||
-                  'Allow location access to pinpoint yourself on the ASU campus map and measure real distances.'}
+                  'Allow location access to pinpoint yourself on the ASU campus map and measure real walking distances.'}
             </p>
           </div>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleRefreshWeather}
             disabled={isRefreshingWeather}
             title="Refresh live weather"
-            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="h-10 px-3 rounded-xl bg-[#F7F9FC] hover:bg-[#EEF3F9] text-[#0F172A] border border-[#DCE4EF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isRefreshingWeather ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingWeather ? 'animate-spin' : ''}`} />
             <span>Weather</span>
           </button>
           <button
+            type="button"
             onClick={requestLocationAccess}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
-              isInsideCampus
-                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/40'
-                : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border-cyan-500/30'
-            }`}
+            className="h-10 px-3.5 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <LocateFixed className="w-3.5 h-3.5" />
             <span>{locationPermissionStatus === 'granted' ? 'Update GPS' : 'Detect My Location'}</span>
@@ -347,23 +340,23 @@ export function CampusModeView() {
             href={ASU_CAMPUS_MAPS_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white border border-white/10 text-xs font-semibold flex items-center gap-1.5"
+            className="h-10 px-3.5 rounded-xl bg-white hover:bg-[#F7F9FC] text-[#0F172A] border border-[#DCE4EF] text-xs font-semibold flex items-center gap-1.5"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
+            <ExternalLink className="w-3.5 h-3.5" />
             <span>Google Maps</span>
           </a>
         </div>
       </motion.div>
 
       {/* ASU CLASSROOM & BUILDING DECODER */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-[#101525] via-[#141C2D] to-[#1A2438] border border-cyan-500/30 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="p-5 sm:p-6 rounded-2xl bg-white border border-[#E2E8F0] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
-              <Search className="w-4 h-4 text-cyan-400" />
+            <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A] flex items-center gap-2">
+              <Search className="w-4 h-4" />
               <span>ASU Classroom & Building Decoder</span>
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#64748B] mt-0.5">
               Enter any ASU room code to decode its building, floor, and highlight it on the aerial campus map.
             </p>
           </div>
@@ -375,8 +368,8 @@ export function CampusModeView() {
                 onClick={() => handleRoomInput(sample)}
                 className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-colors cursor-pointer ${
                   roomQuery.trim().toUpperCase() === sample
-                    ? 'bg-cyan-500 text-black border-cyan-400'
-                    : 'bg-[#080B14] text-slate-300 border-white/10 hover:border-cyan-500/40'
+                    ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                    : 'bg-[#F7F9FC] text-[#475569] border-[#E2E8F0] hover:border-[#0284C7]/50'
                 }`}
               >
                 {sample}
@@ -385,35 +378,41 @@ export function CampusModeView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-          <div className="md:col-span-4">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+          <div className="md:col-span-4 flex items-center">
             <input
               type="text"
               value={roomQuery}
               onChange={(e) => handleRoomInput(e.target.value)}
               placeholder="7106 / 1B12 / 14203 / 21105"
-              className="w-full h-12 px-4 rounded-2xl bg-[#080B14] border border-cyan-500/40 text-base font-mono font-bold text-white focus:outline-none focus:border-cyan-400"
+              className="w-full h-12 px-4 rounded-xl bg-[#F7F9FC] border border-[#DCE4EF] text-base font-mono font-bold text-[#0F172A] focus:outline-none focus:border-[#0284C7] focus:bg-white"
             />
           </div>
 
-          <div className="md:col-span-8 grid grid-cols-3 gap-2.5 text-center">
-            <div className="p-3 rounded-2xl bg-[#080B14]/80 border border-white/10">
-              <div className="text-[10px] text-slate-400">Building</div>
-              <div className="text-xs sm:text-sm font-bold text-cyan-300 mt-1 line-clamp-2">
+          <div className="md:col-span-8 grid grid-cols-2 sm:grid-cols-12 gap-2.5 text-center">
+            <div className="col-span-2 sm:col-span-6 p-3 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] flex flex-col justify-center">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Building
+              </div>
+              <div className="text-xs sm:text-sm font-bold text-[#0F172A] mt-1 leading-snug break-words">
                 {decodedQuery.isValid
                   ? `${decodedQuery.buildingCode} · ${decodedQuery.buildingNameEn}`
                   : '—'}
               </div>
             </div>
-            <div className="p-3 rounded-2xl bg-[#080B14]/80 border border-white/10">
-              <div className="text-[10px] text-slate-400">Floor</div>
-              <div className="text-xs sm:text-sm font-bold text-white mt-1">
+            <div className="col-span-1 sm:col-span-3 p-3 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] flex flex-col justify-center">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Floor
+              </div>
+              <div className="text-xs sm:text-sm font-bold text-[#0F172A] mt-1 leading-snug break-words">
                 {decodedQuery.isValid ? decodedQuery.floorLabelEn : '—'}
               </div>
             </div>
-            <div className="p-3 rounded-2xl bg-[#080B14]/80 border border-white/10">
-              <div className="text-[10px] text-slate-400">Room</div>
-              <div className="text-sm sm:text-base font-mono font-extrabold text-emerald-400 mt-1">
+            <div className="col-span-1 sm:col-span-3 p-3 rounded-xl bg-[#EEF3F9] border border-[#E2E8F0] flex flex-col justify-center">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#475569]">
+                Room
+              </div>
+              <div className="text-sm sm:text-base font-mono font-extrabold text-[#0F172A] mt-1">
                 {decodedQuery.isValid ? decodedQuery.roomNumber : '—'}
               </div>
             </div>
@@ -425,27 +424,25 @@ export function CampusModeView() {
       <div ref={mapSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Interactive Aerial Map Card */}
         <div
-          className={`lg:col-span-8 rounded-3xl p-4 sm:p-5 border space-y-4 transition-colors ${
-            isInsideCampus
-              ? 'bg-[#101C2B] border-emerald-400/45 shadow-lg shadow-emerald-500/10'
-              : 'bg-[#141C2D] border-white/10'
+          className={`lg:col-span-8 rounded-2xl p-4 sm:p-5 border space-y-4 bg-white ${
+            isInsideCampus ? 'border-[#A7F3D0]' : 'border-[#E2E8F0]'
           }`}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                <MapPin className="w-4 h-4" />
                 <span>{t.campusMode.campusMap}</span>
                 {userMapPos && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10px] font-bold">
                     GPS Pinned Live
                   </span>
                 )}
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-[#64748B] mt-0.5">
                 {userMapPos
-                  ? 'Your live GPS dot appears on the aerial map. Tap any building pin for route & distance.'
-                  : 'Tap any numbered building pin on the ASU aerial view to inspect facilities & walking route.'}
+                  ? 'Your live GPS position is shown on the map. Tap any building pin for walking route and distance.'
+                  : 'Tap any numbered building pin on the ASU aerial view to inspect facilities and walking route.'}
               </p>
             </div>
 
@@ -455,10 +452,10 @@ export function CampusModeView() {
                   value={simulatedLocation}
                   onChange={(e) => setSimulatedLocation(e.target.value)}
                   aria-label="Starting building"
-                  className="h-9 px-3 rounded-xl bg-[#080B14] border border-white/10 text-xs text-white focus:outline-none focus:border-cyan-500"
+                  className="h-9 px-3 rounded-xl bg-[#F7F9FC] border border-[#DCE4EF] text-xs text-[#0F172A] font-medium focus:outline-none focus:border-[#0284C7]"
                 >
                   {ASU_BUILDINGS.map((b) => (
-                    <option key={b.code} value={b.code} className="bg-[#101525]">
+                    <option key={b.code} value={b.code}>
                       From: Bldg {b.code} ({b.shortName})
                     </option>
                   ))}
@@ -466,17 +463,17 @@ export function CampusModeView() {
               )}
 
               {/* Zoom Controls */}
-              <div className="flex items-center gap-1 bg-[#080B14] border border-white/10 rounded-xl p-1">
+              <div className="flex items-center gap-1 bg-[#F7F9FC] border border-[#E2E8F0] rounded-xl p-1">
                 <button
                   type="button"
                   onClick={handleZoomOut}
                   disabled={zoom <= 1}
                   title="Zoom out"
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#0F172A] hover:bg-[#EEF3F9] disabled:opacity-40 cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-1.5 text-[11px] font-mono font-bold text-cyan-300 tabular-nums">
+                <span className="px-1.5 text-[11px] font-mono font-bold text-[#0F172A] tabular-nums">
                   {zoom.toFixed(1)}x
                 </span>
                 <button
@@ -484,7 +481,7 @@ export function CampusModeView() {
                   onClick={handleZoomIn}
                   disabled={zoom >= 2}
                   title="Zoom in"
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#0F172A] hover:bg-[#EEF3F9] disabled:opacity-40 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -493,7 +490,7 @@ export function CampusModeView() {
                     type="button"
                     onClick={() => setZoom(1)}
                     title="Reset zoom"
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:bg-white/10 cursor-pointer"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-[#0F172A] hover:bg-[#EEF3F9] cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                   </button>
@@ -502,23 +499,22 @@ export function CampusModeView() {
             </div>
           </div>
 
-          {/* Aerial Image Viewport with Numbered Building Pins + Live GPS Dot + Walking Path */}
-          <div className="relative w-full rounded-2xl bg-[#090D18] border border-white/10 overflow-auto max-h-[620px]">
+          {/* Aerial Image Viewport */}
+          <div className="relative w-full rounded-xl bg-[#1A2433] border border-[#E2E8F0] overflow-auto max-h-[620px]">
             <div
               className="relative transition-[width] duration-200 ease-out"
               style={{ width: `${zoom * 100}%`, minWidth: '100%' }}
             >
-              {/* Clean Unnumbered ASU Aerial Photo */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={ASU_AERIAL_MAP_IMAGE}
                 alt="Applied Science Private University Aerial Campus Map"
-                className="w-full h-auto block select-none brightness-95 contrast-105"
+                className="w-full h-auto block select-none"
                 draggable={false}
               />
 
-              {/* Subtle Dark Scrim for Marker Contrast */}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#080B14]/35 via-transparent to-[#080B14]/20 pointer-events-none" />
+              {/* Subtle scrim for pin legibility */}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0F1E33]/25 via-transparent to-[#0F1E33]/15 pointer-events-none" />
 
               {/* Walking Route SVG Line */}
               {showWalkingRoute && (
@@ -532,9 +528,9 @@ export function CampusModeView() {
                     y1={routeStartY}
                     x2={selectedBuilding.mapX}
                     y2={selectedBuilding.mapY}
-                    stroke={userMapPos ? '#34d399' : '#22d3ee'}
-                    strokeWidth="0.7"
-                    strokeDasharray="1.6 1.2"
+                    stroke={userMapPos ? '#16A34A' : '#142B4A'}
+                    strokeWidth="0.9"
+                    strokeDasharray="1.8 1.2"
                     strokeLinecap="round"
                   />
                 </svg>
@@ -558,22 +554,21 @@ export function CampusModeView() {
                     }`}
                   >
                     <div
-                      className={`min-w-[28px] sm:min-w-[32px] h-7 sm:h-8 px-1.5 rounded-full flex items-center justify-center font-mono text-[11px] sm:text-xs font-black border-2 shadow-lg transition-all ${
+                      className={`min-w-[28px] sm:min-w-[32px] h-7 sm:h-8 px-1.5 rounded-full flex items-center justify-center font-mono text-[11px] sm:text-xs font-black border-2 shadow-md transition-all ${
                         isSelected
-                          ? 'bg-cyan-400 text-[#080B14] border-white ring-4 ring-cyan-400/35'
+                          ? 'bg-white text-[#0F172A] border-[#0284C7] ring-4 ring-white/50'
                           : isOrigin
-                          ? 'bg-emerald-500 text-[#080B14] border-white ring-2 ring-emerald-400/30'
+                          ? 'bg-[#059669] text-white border-white'
                           : isNextLecture
-                          ? 'bg-purple-500 text-white border-white ring-2 ring-purple-400/30'
-                          : 'bg-[#0C1222]/92 text-white border-white/80 hover:border-cyan-300 hover:bg-[#141F38]'
+                          ? 'bg-[#0284C7] text-white border-white'
+                          : 'bg-[#0284C7]/95 text-white border-white hover:bg-[#0369A1]'
                       }`}
                     >
                       {b.code}
                     </div>
 
-                    {/* Floating Label on Active or Hover */}
                     <div
-                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1 px-2 py-0.5 rounded-md bg-[#080B14]/95 border border-white/15 text-[10px] font-bold text-white whitespace-nowrap shadow-md transition-opacity ${
+                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1 px-2 py-0.5 rounded-md bg-[#0284C7] text-[10px] font-bold text-white whitespace-nowrap shadow-md transition-opacity ${
                         isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                       }`}
                     >
@@ -583,21 +578,21 @@ export function CampusModeView() {
                 );
               })}
 
-              {/* LIVE STUDENT GPS MARKER (when inside ASU campus) */}
+              {/* LIVE STUDENT GPS MARKER */}
               {userMapPos && (
                 <div
                   style={{ top: `${userMapPos.mapY}%`, left: `${userMapPos.mapX}%` }}
                   className="absolute -translate-x-1/2 -translate-y-1/2 z-40 pointer-events-none"
                 >
                   <motion.span
-                    animate={{ scale: [1, 2.6], opacity: [0.8, 0] }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: 'easeOut' }}
-                    className="absolute inset-0 rounded-full bg-emerald-400"
+                    animate={{ scale: [1, 2.4], opacity: [0.7, 0] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: 'easeOut' }}
+                    className="absolute inset-0 rounded-full bg-[#059669]"
                   />
-                  <div className="relative w-5 h-5 rounded-full bg-emerald-400 border-2 border-white shadow-xl shadow-emerald-500/60 flex items-center justify-center">
-                    <span className="w-2 h-2 rounded-full bg-[#080B14]" />
+                  <div className="relative w-5 h-5 rounded-full bg-[#059669] border-2 border-white shadow-lg flex items-center justify-center">
+                    <span className="w-2 h-2 rounded-full bg-white" />
                   </div>
-                  <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-emerald-500 text-[#080B14] font-extrabold text-[10px] whitespace-nowrap shadow-lg">
+                  <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#059669] text-white font-extrabold text-[10px] whitespace-nowrap shadow-md">
                     YOU
                   </div>
                 </div>
@@ -606,34 +601,34 @@ export function CampusModeView() {
           </div>
 
           {/* Map Legend & Route Summary Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-[#475569]">
             <div className="flex flex-wrap items-center gap-4">
               {userMapPos && (
-                <div className="flex items-center gap-1.5 font-bold text-emerald-300">
-                  <span className="w-3 h-3 rounded-full bg-emerald-400 border border-white inline-block animate-pulse" />
+                <div className="flex items-center gap-1.5 font-semibold text-[#047857]">
+                  <span className="w-3 h-3 rounded-full bg-[#059669] border border-white inline-block" />
                   <span>Your Live GPS</span>
                 </div>
               )}
               <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-cyan-400 border border-white inline-block" />
+                <span className="w-3 h-3 rounded-full bg-white border-2 border-[#0284C7] inline-block" />
                 <span>Selected</span>
               </div>
               {!userMapPos && (
                 <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-full bg-emerald-500 border border-white inline-block" />
+                  <span className="w-3 h-3 rounded-full bg-[#059669] inline-block" />
                   <span>Start ({originBuilding.code})</span>
                 </div>
               )}
               {nextCourse && nextDecoded?.isValid && (
                 <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-full bg-purple-500 border border-white inline-block" />
+                  <span className="w-3 h-3 rounded-full bg-[#0284C7] inline-block" />
                   <span>Next Class ({nextDecoded.buildingCode})</span>
                 </div>
               )}
             </div>
 
             {showWalkingRoute && (
-              <div className="flex items-center gap-1.5 text-cyan-300 font-semibold">
+              <div className="flex items-center gap-1.5 text-[#0F172A] font-semibold">
                 <Route className="w-3.5 h-3.5" />
                 <span>
                   {userMapPos ? 'Your GPS' : `Bldg ${originBuilding.code}`} → Bldg{' '}
@@ -649,17 +644,17 @@ export function CampusModeView() {
         {/* Right Details Column */}
         <div className="lg:col-span-4 space-y-4">
           {/* Selected Building Card */}
-          <div className="p-5 rounded-3xl bg-[#141C2D] border border-cyan-500/30 space-y-3.5">
+          <div className="p-5 rounded-2xl bg-white border border-[#E2E8F0] space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-cyan-500 text-[#080B14] flex items-center justify-center font-mono text-base font-black shrink-0 shadow-md shadow-cyan-500/20">
+                <div className="w-11 h-11 rounded-xl bg-[#0284C7] text-white flex items-center justify-center font-mono text-base font-extrabold shrink-0">
                   {selectedBuilding.code}
                 </div>
                 <div className="min-w-0">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
                     {selectedBuilding.category}
                   </span>
-                  <h3 className="text-sm sm:text-base font-extrabold text-white leading-snug">
+                  <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] leading-snug">
                     {selectedBuilding.nameEn}
                   </h3>
                 </div>
@@ -669,38 +664,38 @@ export function CampusModeView() {
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`Open Bldg ${selectedBuilding.code} in Google Maps`}
-                className="p-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 text-cyan-300 shrink-0"
+                className="p-2 rounded-xl bg-[#F7F9FC] hover:bg-[#EEF3F9] border border-[#E2E8F0] text-[#0F172A] shrink-0"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">{selectedBuilding.description}</p>
+            <p className="text-xs text-[#475569] leading-relaxed">{selectedBuilding.description}</p>
 
             {/* Walk Time & Real Distance */}
             <div className="grid grid-cols-2 gap-2.5 text-center">
-              <div className="p-2.5 rounded-2xl bg-[#080B14] border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
-                  <Footprints className="w-3 h-3 text-cyan-400" />
+              <div className="p-3 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0]">
+                <div className="text-[10px] text-[#64748B] font-semibold flex items-center justify-center gap-1">
+                  <Footprints className="w-3 h-3 text-[#0F172A]" />
                   <span>Walk Time</span>
                 </div>
-                <div className="text-sm font-mono font-bold text-cyan-300 mt-0.5 tabular-nums">
+                <div className="text-sm font-mono font-extrabold text-[#0F172A] mt-0.5 tabular-nums">
                   ~{formatMinutesToHours(selectedWalkInfo.minutes)}
                 </div>
               </div>
-              <div className="p-2.5 rounded-2xl bg-[#080B14] border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
-                  <Navigation className="w-3 h-3 text-emerald-400" />
+              <div className="p-3 rounded-xl bg-[#EEF3F9] border border-[#E2E8F0]">
+                <div className="text-[10px] text-[#475569] font-semibold flex items-center justify-center gap-1">
+                  <Navigation className="w-3 h-3 text-[#0F172A]" />
                   <span>{selectedWalkInfo.usedRealGps ? 'Real Distance' : 'Distance'}</span>
                 </div>
-                <div className="text-sm font-mono font-bold text-emerald-300 mt-0.5 tabular-nums">
+                <div className="text-sm font-mono font-extrabold text-[#0F172A] mt-0.5 tabular-nums">
                   {formatDistance(selectedWalkInfo.meters)}
                 </div>
               </div>
             </div>
 
             {/* Exact Coordinates Strip */}
-            <div className="px-3 py-2 rounded-xl bg-[#080B14]/70 border border-white/5 flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <div className="px-3 py-2 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] flex items-center justify-between text-[10px] font-mono text-[#64748B]">
               <span>
                 {selectedBuilding.lat.toFixed(5)}°N, {selectedBuilding.lng.toFixed(5)}°E
               </span>
@@ -708,7 +703,7 @@ export function CampusModeView() {
                 href={selectedBuilding.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-cyan-400 hover:text-cyan-300 font-bold"
+                className="text-[#0F172A] hover:underline font-bold"
               >
                 Maps Pin ↗
               </a>
@@ -716,12 +711,12 @@ export function CampusModeView() {
 
             {/* Key Facilities */}
             <div className="space-y-1.5">
-              <div className="text-[11px] font-bold text-slate-400">Key Facilities</div>
+              <div className="text-[11px] font-bold text-[#475569]">Key Facilities</div>
               <div className="flex flex-wrap gap-1.5">
                 {selectedBuilding.facilities.map((fac) => (
                   <span
                     key={fac}
-                    className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-200 font-medium"
+                    className="px-2.5 py-1 rounded-lg bg-[#F7F9FC] border border-[#E2E8F0] text-[11px] text-[#0F172A] font-medium"
                   >
                     {fac}
                   </span>
@@ -730,12 +725,12 @@ export function CampusModeView() {
             </div>
 
             {/* Room Numbering Guide */}
-            <div className="p-3 rounded-2xl bg-white/5 border border-white/5 text-[11px] text-slate-300 space-y-1">
-              <div className="font-bold text-white flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-purple-400" />
+            <div className="p-3 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] text-[11px] text-[#475569] space-y-1">
+              <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" />
                 <span>Room Numbering Rule</span>
               </div>
-              <p className="text-slate-400 leading-relaxed">
+              <p className="leading-relaxed">
                 {selectedBuilding.code === 'G/B'
                   ? 'Clinics rooms start with G/B followed by clinic or hall number.'
                   : `Prefix "${selectedBuilding.code}" identifies this building, next digit is floor (1, 2, 3 or B for basement), last two digits are the room.`}
@@ -743,11 +738,11 @@ export function CampusModeView() {
             </div>
           </div>
 
-          {/* All 13 Buildings Reference Directory with Category Filter */}
-          <div className="p-5 rounded-3xl bg-[#141C2D] border border-white/10 space-y-3">
+          {/* All 13 Buildings Reference Directory */}
+          <div className="p-5 rounded-2xl bg-white border border-[#E2E8F0] space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">{t.campusMode.allBuildings}</h3>
-              <span className="text-[10px] font-mono text-slate-400">
+              <h3 className="text-sm font-bold text-[#0F172A]">{t.campusMode.allBuildings}</h3>
+              <span className="text-[11px] font-mono text-[#64748B]">
                 {filteredBuildings.length}/{ASU_BUILDINGS.length}
               </span>
             </div>
@@ -756,20 +751,20 @@ export function CampusModeView() {
               type="text"
               value={buildingSearch}
               onChange={(e) => setBuildingSearch(e.target.value)}
-              placeholder="Search building or lab..."
-              className="w-full h-9 px-3 rounded-xl bg-[#080B14] border border-white/10 text-xs text-white focus:outline-none focus:border-cyan-500"
+              placeholder="Search building or facility..."
+              className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0284C7]"
             />
 
-            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {(['all', 'academic', 'admin', 'sports', 'health'] as CategoryFilter[]).map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold capitalize whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
                     categoryFilter === cat
-                      ? 'bg-cyan-500 text-[#080B14]'
-                      : 'bg-white/5 text-slate-400 hover:text-white'
+                      ? 'bg-[#0284C7] text-white'
+                      : 'bg-[#F7F9FC] text-[#475569] border border-[#E2E8F0] hover:text-[#0F172A]'
                   }`}
                 >
                   {cat}
@@ -777,9 +772,9 @@ export function CampusModeView() {
               ))}
             </div>
 
-            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1 text-xs">
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pe-1 text-xs">
               {filteredBuildings.length === 0 ? (
-                <div className="text-center py-6 text-slate-500 text-xs">
+                <div className="text-center py-6 text-[#64748B] text-xs">
                   No matching ASU buildings found.
                 </div>
               ) : (
@@ -790,12 +785,12 @@ export function CampusModeView() {
                     onClick={() => focusBuildingOnMap(b.code)}
                     className={`w-full p-2.5 rounded-xl border text-start flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                       selectedBuildingCode === b.code
-                        ? 'bg-cyan-500/15 border-cyan-500/40 text-white'
-                        : 'bg-[#080B14]/60 border-white/5 text-slate-300 hover:bg-white/5'
+                        ? 'bg-[#EEF3F9] border-[#0284C7] text-[#0F172A] font-semibold'
+                        : 'bg-[#F7F9FC] border-[#E2E8F0] text-[#475569] hover:bg-[#EEF3F9]/75 hover:text-[#0F172A]'
                     }`}
                   >
-                    <span className="truncate font-medium">{b.nameEn}</span>
-                    <span className="font-mono font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded shrink-0">
+                    <span className="leading-snug break-words">{b.nameEn}</span>
+                    <span className="font-mono font-bold text-[#0F172A] bg-white border border-[#DCE4EF] px-2 py-0.5 rounded-md shrink-0">
                       {b.code}
                     </span>
                   </button>
@@ -806,23 +801,20 @@ export function CampusModeView() {
 
           {/* Next Class Walking Summary */}
           {nextCourse && (
-            <div className="p-4 rounded-2xl bg-purple-950/25 border border-purple-500/30 text-xs flex items-center justify-between gap-2">
+            <div className="p-4 rounded-2xl bg-[#EEF3F9] border border-[#E2E8F0] text-[#0F172A] text-xs flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-purple-300 font-semibold flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  <span>Next Lecture</span>
-                </div>
-                <div className="font-bold text-white truncate mt-0.5">
+                <div className="text-[#475569] font-medium text-[11px]">Next Lecture</div>
+                <div className="font-semibold text-[#0F172A] leading-snug break-words mt-0.5">
                   {nextCourse.courseName} ({nextCourse.classroom})
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                <div className="text-[11px] text-[#475569] mt-0.5 font-mono tabular-nums">
                   {formatDistance(nextClassWalkInfo.meters)} away
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => focusBuildingOnMap(targetBldCode)}
-                className="font-mono font-bold text-cyan-300 bg-[#080B14] border border-white/10 px-2.5 py-1.5 rounded-xl flex items-center gap-1 shrink-0 hover:border-cyan-500/40 cursor-pointer"
+                className="font-mono font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] px-3 py-2 rounded-xl flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span>~{formatMinutesToHours(nextClassWalkInfo.minutes)}</span>
@@ -833,10 +825,10 @@ export function CampusModeView() {
       </div>
 
       {/* Today's schedule quick preview */}
-      <div className="p-5 rounded-3xl bg-[#141C2D] border border-white/10 space-y-3">
-        <h3 className="text-sm font-bold text-white">{t.campusMode.todaySchedule}</h3>
+      <div className="p-5 rounded-2xl bg-white border border-[#E2E8F0] space-y-3.5">
+        <h3 className="text-sm font-bold text-[#0F172A]">{t.campusMode.todaySchedule}</h3>
         {schedule.filter((s) => s.type === 'class').length === 0 ? (
-          <div className="text-xs text-slate-400 py-4 text-center">
+          <div className="text-xs text-[#64748B] py-4 text-center">
             No enrolled lectures on your schedule yet. Add courses in My Courses to locate rooms on the map.
           </div>
         ) : (
@@ -848,12 +840,12 @@ export function CampusModeView() {
                 return (
                   <div
                     key={s.scheduleId}
-                    className="p-3.5 rounded-2xl bg-[#080B14]/70 border border-white/10 space-y-2 text-xs"
+                    className="p-4 rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] space-y-2 text-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold text-white">{s.title}</div>
-                        <div className="text-cyan-400 font-mono text-[11px] mt-0.5">
+                        <div className="font-bold text-[#0F172A]">{s.title}</div>
+                        <div className="text-[#475569] font-mono text-[11px] mt-0.5">
                           {formatTime12h(s.startTime)} - {formatTime12h(s.endTime)}
                         </div>
                       </div>
@@ -861,15 +853,15 @@ export function CampusModeView() {
                         <button
                           type="button"
                           onClick={() => focusBuildingOnMap(dec.buildingCode)}
-                          className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 font-bold text-[10px] shrink-0 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-[10px] shrink-0 cursor-pointer transition-colors"
                         >
-                          Locate Bldg {dec.buildingCode}
+                          Bldg {dec.buildingCode}
                         </button>
                       )}
                     </div>
-                    <div className="text-slate-300 flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span className="truncate">
+                    <div className="text-[#475569] flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#0F172A] shrink-0 mt-0.5" />
+                      <span className="leading-snug break-words">
                         {s.location} · {dec.summaryEn}
                       </span>
                     </div>

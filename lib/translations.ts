@@ -13,7 +13,6 @@ export const translations = {
       schedule: 'Tasks & Quizzes',
       communityHub: 'Community Hub',
       problemReport: 'Report a Problem',
-      aiAssistant: 'Personal Assistant',
       mentalHealth: 'Mental Health',
       profile: 'Profile',
       settings: 'Settings',

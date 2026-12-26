@@ -10,9 +10,6 @@ import {
   MapPin,
   Plus,
   Trash2,
-  BookOpen,
-  AlertCircle,
-  FileText,
   X,
   Loader2,
 } from 'lucide-react';
@@ -36,7 +33,9 @@ export function ScheduleView() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDate((prev) => prev || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+      setDate(
+        (prev) => prev || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+      );
     }, 0);
     return () => clearTimeout(timer);
   }, []);
@@ -102,35 +101,30 @@ export function ScheduleView() {
   const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="text-xs font-semibold text-cyan-400 mb-1 flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5" />
-            <span>Timetable & Auto-Expiring Tasks</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-            {t.nav.schedule}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Add quizzes, assignments, and exams — 48h & 2h reminders are sent and past-due items auto-delete.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">{t.nav.schedule}</h2>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#141C2D] border border-white/10 text-xs font-semibold">
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#E9EEF5] text-xs font-medium">
             <button
+              type="button"
               onClick={() => setViewMode('day')}
-              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'day' ? 'bg-cyan-500 text-black font-bold' : 'text-slate-400 hover:text-white'
+              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === 'day'
+                  ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              Agenda
+              List
             </button>
             <button
+              type="button"
               onClick={() => setViewMode('week')}
-              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'week' ? 'bg-cyan-500 text-black font-bold' : 'text-slate-400 hover:text-white'
+              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === 'week'
+                  ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
               Week
@@ -138,148 +132,146 @@ export function ScheduleView() {
           </div>
 
           <button
+            type="button"
             onClick={() => setShowAddModal(true)}
-            className="h-10 px-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-cyan-500/20 cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             <span>Add Task</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-        {[
-          { id: 'all', label: 'All' },
-          { id: 'class', label: 'Lectures' },
-          { id: 'quiz', label: 'Quizzes' },
-          { id: 'assignment', label: 'Assignments' },
-          { id: 'exam', label: 'Exams' },
-        ].map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setActiveFilter(f.id as 'all' | ScheduleItemType)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
-              activeFilter === f.id
-                ? 'bg-cyan-500 text-black font-bold'
-                : 'bg-[#141C2D] text-slate-400 hover:text-white border border-white/5'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      <section className="bg-white rounded-2xl border border-[#E5EAF1] p-6 space-y-5">
+        {viewMode === 'day' && (
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'class', label: 'Lectures' },
+              { id: 'quiz', label: 'Quizzes' },
+              { id: 'assignment', label: 'Assignments' },
+              { id: 'exam', label: 'Exams' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setActiveFilter(f.id as 'all' | ScheduleItemType)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  activeFilter === f.id
+                    ? 'bg-[#0F1F38] text-white'
+                    : 'bg-[#F4F6F9] text-[#475569] hover:bg-[#E9EEF5]'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
 
-      {viewMode === 'day' ? (
-        <div className="space-y-3">
-          {filteredSchedule.length === 0 ? (
-            <div className="p-10 rounded-3xl bg-[#141C2D] border border-white/10 text-center space-y-3">
-              <Calendar className="w-10 h-10 text-cyan-400 mx-auto" />
-              <p className="text-xs text-slate-400">No schedule items match this filter.</p>
+        {viewMode === 'day' ? (
+          filteredSchedule.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <Calendar className="w-7 h-7 text-[#94A3B8] mx-auto" />
+              <p className="text-sm text-[#64748B]">No items match this filter.</p>
             </div>
           ) : (
-            filteredSchedule.map((item: ScheduleItem) => {
-              const dec = decodeAsuClassroom(item.location);
-              const isDeleting = deletingId === item.scheduleId;
-              return (
-                <div
-                  key={item.scheduleId}
-                  className="p-4 sm:p-5 rounded-3xl bg-[#141C2D] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`p-2.5 rounded-2xl shrink-0 ${
-                        item.type === 'class'
-                          ? 'bg-cyan-950/60 text-cyan-400 border border-cyan-500/30'
-                          : item.type === 'exam'
-                          ? 'bg-rose-950/60 text-rose-400 border border-rose-500/30'
-                          : item.type === 'quiz'
-                          ? 'bg-purple-950/60 text-purple-400 border border-purple-500/30'
-                          : 'bg-amber-950/60 text-amber-400 border border-amber-500/30'
-                      }`}
-                    >
-                      {item.type === 'class' && <BookOpen className="w-5 h-5" />}
-                      {item.type === 'exam' && <AlertCircle className="w-5 h-5" />}
-                      {item.type === 'quiz' && <Clock className="w-5 h-5" />}
-                      {item.type === 'assignment' && <FileText className="w-5 h-5" />}
-                    </div>
-
-                    <div className="space-y-1 min-w-0">
+            <div className="divide-y divide-[#EEF2F6]">
+              {filteredSchedule.map((item: ScheduleItem) => {
+                const dec = decodeAsuClassroom(item.location);
+                const isDeleting = deletingId === item.scheduleId;
+                return (
+                  <div
+                    key={item.scheduleId}
+                    className="py-4 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-white/10 text-cyan-300">
+                        <span className="text-sm font-semibold text-[#0F172A]">{item.title}</span>
+                        <span className="text-xs text-[#0284C7] font-medium capitalize">
                           {item.type}
                         </span>
-                        <span className="text-xs text-slate-400 font-mono">
-                          {item.date || item.dayOfWeek}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#64748B]">
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#334155]">
+                          <Clock className="w-3.5 h-3.5 text-[#94A3B8]" />
+                          {item.date || item.dayOfWeek} · {formatTime12h(item.startTime)} –{' '}
+                          {formatTime12h(item.endTime)}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-[#94A3B8]" />
+                          {item.location}
+                          {dec.isValid ? ` · ${dec.buildingNameEn}` : ''}
                         </span>
                       </div>
-                      <h3 className="text-sm sm:text-base font-bold text-white">{item.title}</h3>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                        <span className="flex items-center gap-1 text-cyan-400 font-mono">
-                          <Clock className="w-3.5 h-3.5" />
-                          {formatTime12h(item.startTime)} - {formatTime12h(item.endTime)}
-                        </span>
-                        <span className="flex items-center gap-1 text-emerald-300">
-                          <MapPin className="w-3.5 h-3.5 shrink-0" />
-                          {item.location} {dec.isValid ? `· ${dec.summaryEn}` : ''}
-                        </span>
-                      </div>
-                      {item.description && <p className="text-xs text-slate-400 pt-1">{item.description}</p>}
+                      {item.description && (
+                        <p className="text-xs text-[#64748B]">{item.description}</p>
+                      )}
                     </div>
-                  </div>
 
-                  <button
-                    onClick={() => handleDelete(item.scheduleId)}
-                    disabled={isDeleting}
-                    className="self-end sm:self-center p-2.5 rounded-xl hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 cursor-pointer shrink-0 disabled:opacity-50"
-                    aria-label="Delete schedule item"
-                  >
-                    {isDeleting ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-rose-400" />
-                    ) : (
-                      <Trash2 className="w-4 h-4" />
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.scheduleId)}
+                      disabled={isDeleting}
+                      className="p-2 rounded-lg hover:bg-[#FFF1F2] text-[#94A3B8] hover:text-[#BE123C] cursor-pointer shrink-0 disabled:opacity-50 transition-colors"
+                      aria-label="Delete schedule item"
+                    >
+                      {isDeleting ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#BE123C]" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-[#EEF2F6]">
+            {daysOfWeek.map((day) => {
+              const dayItems = schedule.filter((s) => s.dayOfWeek?.includes(day));
+              return (
+                <div key={day} className="py-4 md:px-4 first:md:pl-0 last:md:pr-0 space-y-3 min-h-[200px]">
+                  <div className="flex items-center justify-between pb-2 border-b border-[#EEF2F6]">
+                    <span className="font-semibold text-sm text-[#0F172A]">{day}</span>
+                    <span className="text-xs text-[#64748B] font-mono tabular-nums">
+                      {dayItems.length}
+                    </span>
+                  </div>
+                  {dayItems.length === 0 ? (
+                    <p className="text-xs text-[#94A3B8]">No classes</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {dayItems.map((item) => (
+                        <div key={item.scheduleId} className="text-xs space-y-0.5">
+                          <div className="font-medium text-[#0F172A] leading-snug break-words">
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-[#64748B] font-mono tabular-nums">
+                            {formatTime12h(item.startTime)} · {item.location}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
-            })
-          )}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3.5">
-          {daysOfWeek.map((day) => {
-            const dayItems = schedule.filter((s) => s.dayOfWeek?.includes(day));
-            return (
-              <div key={day} className="p-4 rounded-3xl bg-[#141C2D] border border-white/10 space-y-2.5 min-h-[240px]">
-                <div className="flex items-center justify-between pb-2 border-b border-white/10">
-                  <span className="font-bold text-sm text-white">{day}</span>
-                  <span className="text-xs text-slate-400 font-mono">{dayItems.length}</span>
-                </div>
-                {dayItems.map((item) => (
-                  <div key={item.scheduleId} className="p-2.5 rounded-xl bg-[#080B14]/70 border border-white/5 text-xs space-y-1">
-                    <div className="font-bold text-white truncate">{item.title}</div>
-                    <div className="text-[11px] text-cyan-400 font-mono">
-                      {formatTime12h(item.startTime)} · {item.location}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      )}
+            })}
+          </div>
+        )}
+      </section>
 
       {/* ADD TASK MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#101525] border border-white/10 p-5 sm:p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Add Quiz, Assignment, or Exam</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0F172A]/40 backdrop-blur-xs">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E5EAF1] p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#EEF2F6]">
+              <h3 className="text-base font-semibold text-[#0F172A]">Add Task</h3>
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => setShowAddModal(false)}
-                className="p-2 rounded-lg hover:bg-white/10 text-slate-400 cursor-pointer disabled:opacity-40"
+                className="p-2 rounded-lg hover:bg-[#F4F6F9] text-[#64748B] cursor-pointer disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -287,24 +279,24 @@ export function ScheduleView() {
 
             <form onSubmit={handleAddItem} className="space-y-3.5 text-xs">
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Title *</label>
+                <label className="font-medium text-[#334155] block mb-1">Title *</label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Data Structures Quiz"
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Type</label>
+                  <label className="font-medium text-[#334155] block mb-1">Type</label>
                   <select
                     value={type}
                     onChange={(e) => setType(e.target.value as ScheduleItemType)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                   >
                     <option value="quiz">Quiz</option>
                     <option value="assignment">Assignment</option>
@@ -312,75 +304,79 @@ export function ScheduleView() {
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Exact Date *</label>
+                  <label className="font-medium text-[#334155] block mb-1">Date *</label>
                   <input
                     type="date"
                     required
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Start Time</label>
+                  <label className="font-medium text-[#334155] block mb-1">Start Time</label>
                   <input
                     type="time"
                     value={startTime}
                     onChange={(e) => setStartTime(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">End Time</label>
+                  <label className="font-medium text-[#334155] block mb-1">End Time</label>
                   <input
                     type="time"
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Classroom / Location</label>
+                <label className="font-medium text-[#334155] block mb-1">Room / Location</label>
                 <input
                   type="text"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder="7106 / 1B12 / Online"
-                  className="w-full h-10 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] font-mono focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
                 {decodedLoc.isValid && (
-                  <div className="text-[11px] text-emerald-300 mt-1">{decodedLoc.summaryEn}</div>
+                  <div className="text-[11px] text-[#047857] font-medium mt-1">
+                    {decodedLoc.summaryEn}
+                  </div>
                 )}
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Notes</label>
+                <label className="font-medium text-[#334155] block mb-1">Notes</label>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   rows={2}
-                  className="w-full p-3 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full p-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="pt-3 border-t border-[#EEF2F6] flex justify-end gap-2">
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer disabled:opacity-40"
+                  className="h-10 px-4 rounded-xl bg-[#F4F6F9] hover:bg-[#E9EEF5] text-[#475569] font-medium cursor-pointer disabled:opacity-40"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)}
-                  className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  disabled={
+                    isSubmitting || parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)
+                  }
+                  className="h-10 px-5 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   {isSubmitting ? (
                     <>
@@ -388,7 +384,7 @@ export function ScheduleView() {
                       <span>Saving...</span>
                     </>
                   ) : (
-                    <span>Save Item</span>
+                    <span>Save Task</span>
                   )}
                 </button>
               </div>

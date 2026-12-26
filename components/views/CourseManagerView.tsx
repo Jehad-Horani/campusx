@@ -21,7 +21,6 @@ import {
   Trash2,
   MapPin,
   Clock,
-  User,
   X,
   Loader2,
   AlertTriangle,
@@ -139,13 +138,13 @@ export function CourseManagerView() {
       return 'Select at least one lecture day.';
     }
     if (!hasAvailableStartSlot) {
-      return 'No free time slots remain on the selected days. Choose other days or remove an existing course.';
+      return 'No free time slots remain on the selected days.';
     }
     const startMins = parseTimeToMinutes(startTime);
     const endMins = parseTimeToMinutes(endTime);
     const conflict = findCourseTimeConflict({ days, startTime, endTime }, comparisonCourses);
     if (conflict) {
-      return `Schedule conflict with "${conflict.conflictingCourse}" on ${conflict.overlappingDays.join(', ')} (${conflict.timeRange}). Two lectures cannot be at the same time.`;
+      return `Schedule conflict with "${conflict.conflictingCourse}" on ${conflict.overlappingDays.join(', ')} (${conflict.timeRange}).`;
     }
     if (!startTime || !endTime || startMins < 0 || endMins <= startMins || !hasAvailableEndSlot) {
       return 'Select an available start and end time.';
@@ -265,7 +264,7 @@ export function CourseManagerView() {
           days,
           startTime: normStart,
           endTime: normEnd,
-          color: existing?.color || '#35C8FF',
+          color: existing?.color || '#0F1F38',
           syllabus: existing?.syllabus || '',
         };
         const res = await updateCourse(editingCourseId, updatedCourse);
@@ -288,7 +287,7 @@ export function CourseManagerView() {
           days,
           startTime: normStart,
           endTime: normEnd,
-          color: '#35C8FF',
+          color: '#0F1F38',
           syllabus: '',
         };
         const res = await addCourse(newCourse);
@@ -321,131 +320,130 @@ export function CourseManagerView() {
   const activeError = isSubmitting ? null : (formError || liveTimeError);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold text-cyan-400 mb-1 flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Enrolled Semester Courses</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-            {t.nav.courses}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            {courses.length} {courses.length === 1 ? 'course' : 'courses'} added to your semester schedule
+          <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">{t.nav.courses}</h2>
+          <p className="text-sm text-[#64748B] mt-0.5">
+            {courses.length} {courses.length === 1 ? 'course' : 'courses'} enrolled
           </p>
         </div>
 
         <button
+          type="button"
           onClick={openAddModal}
-          className="h-10 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-cyan-500/20 cursor-pointer self-start sm:self-auto"
+          className="h-10 px-4 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>Add Course</span>
         </button>
-      </div>
+      </header>
 
-      {courses.length === 0 ? (
-        <div className="p-8 sm:p-12 rounded-3xl bg-[#141C2D] border border-white/10 text-center space-y-4">
-          <BookOpen className="w-10 h-10 text-cyan-400 mx-auto" />
-          <h3 className="text-base font-bold text-white">No Enrolled Courses</h3>
-          <button
-            onClick={openAddModal}
-            className="px-5 h-10 rounded-xl bg-cyan-500 text-black font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add First Course</span>
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {courses.map((course: Course) => {
-            const dec = decodeAsuClassroom(course.classroom);
-            const isDeleting = deletingCourseId === course.courseId;
-            return (
-              <div
-                key={course.courseId}
-                className="p-5 rounded-3xl bg-[#141C2D] border border-white/10 hover:border-cyan-500/30 transition-all flex flex-col justify-between space-y-4"
-              >
-                <div className="space-y-3">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base font-bold text-white leading-snug">{course.courseName}</h3>
-                      {course.courseCode && (
-                        <span className="font-mono text-[11px] font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded-lg border border-cyan-500/20 shrink-0">
-                          {course.courseCode}
+      <section className="space-y-4">
+        {courses.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-[#E5EAF1] py-12 px-6 text-center space-y-3">
+            <BookOpen className="w-7 h-7 text-[#94A3B8] mx-auto" />
+            <div className="text-sm font-medium text-[#0F172A]">No courses added yet</div>
+            <p className="text-xs text-[#64748B] max-w-sm mx-auto">
+              Add your classes to see rooms and walking times automatically.
+            </p>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="px-4 h-9 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add First Course</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {courses.map((course: Course) => {
+              const dec = decodeAsuClassroom(course.classroom);
+              const isDeleting = deletingCourseId === course.courseId;
+              return (
+                <article
+                  key={course.courseId}
+                  className="bg-white rounded-2xl border border-[#E5EAF1] p-4 sm:p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3 min-w-0">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-[#0F172A] capitalize leading-snug break-words">
+                          {course.courseName}
+                        </h3>
+                        {course.courseCode && (
+                          <span className="font-mono text-[11px] font-semibold text-[#475569] bg-[#F4F6F9] border border-[#E5EAF1] px-2 py-0.5 rounded-md shrink-0">
+                            {course.courseCode}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-start gap-2 text-[#334155]">
+                        <Clock className="w-3.5 h-3.5 text-[#0284C7] shrink-0 mt-0.5" />
+                        <span className="font-mono tabular-nums leading-snug break-words">
+                          {course.days.join(', ')} · {formatTime12h(course.startTime)} –{' '}
+                          {formatTime12h(course.endTime)}
                         </span>
+                      </div>
+                      <div className="flex items-start gap-2 text-[#475569]">
+                        <MapPin className="w-3.5 h-3.5 text-[#64748B] shrink-0 mt-0.5" />
+                        <span className="leading-snug break-words">
+                          Room {course.classroom}
+                          {dec.isValid ? ` · ${dec.buildingNameEn}` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#EEF2F6] flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(course)}
+                      disabled={isDeleting}
+                      className="h-9 px-3.5 rounded-xl bg-[#F4F6F9] hover:bg-[#E9EEF5] text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-[#475569]" />
+                      <span>Edit</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(course.courseId)}
+                      disabled={isDeleting}
+                      className="h-9 px-3 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#BE123C] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                      aria-label="Remove course"
+                    >
+                      {isDeleting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
                       )}
-                    </div>
-                    {course.instructorName && (
-                      <div className="flex items-center gap-2 text-xs text-slate-400 mt-1">
-                        <User className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                        <span>{course.instructorName}</span>
-                      </div>
-                    )}
+                      <span>Remove</span>
+                    </button>
                   </div>
-
-                  <div className="space-y-2 pt-2 border-t border-white/5 text-xs text-slate-300">
-                    <div className="flex items-center gap-2">
-                      <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>
-                        {course.days.join(', ')} · {formatTime12h(course.startTime)} - {formatTime12h(course.endTime)}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-[#080B14] border border-white/5 flex items-start gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-bold text-white">Room {course.classroom}</div>
-                        <div className="text-[11px] text-emerald-300 mt-0.5">{dec.summaryEn}</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(course)}
-                    disabled={isDeleting}
-                    className="h-9 px-3 rounded-xl hover:bg-cyan-500/20 text-cyan-300 hover:text-cyan-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(course.courseId)}
-                    disabled={isDeleting}
-                    className="h-9 px-3 rounded-xl hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                  >
-                    {isDeleting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isDeleting ? 'Removing...' : 'Remove'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* ADD / EDIT COURSE MODAL */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md">
-          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-[#101525] border border-white/10 p-5 sm:p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0F172A]/40 backdrop-blur-xs">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E5EAF1] p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#EEF2F6]">
+              <h3 className="text-base font-semibold text-[#0F172A]">
                 {editingCourseId ? 'Edit Course' : 'Add Course'}
               </h3>
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={closeModal}
-                className="p-2 rounded-lg hover:bg-white/10 text-slate-400 cursor-pointer disabled:opacity-40"
+                className="p-2 rounded-lg hover:bg-[#F4F6F9] text-[#64748B] cursor-pointer disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -453,37 +451,37 @@ export function CourseManagerView() {
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Course Name *</label>
+                <label className="font-medium text-[#334155] block mb-1">Course Name *</label>
                 <input
                   type="text"
                   placeholder="e.g. Distributed Systems"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#080B14] border border-white/10 text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3.5 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1">Classroom / Hall *</label>
+                <label className="font-medium text-[#334155] block mb-1">Classroom *</label>
                 <input
                   type="text"
                   placeholder="7106 / 1B12 / 14203"
                   value={classroom}
                   onChange={(e) => setClassroom(e.target.value)}
                   required
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500"
+                  className="w-full h-10 px-3.5 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-sm text-[#0F172A] font-mono focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
 
               {classroom.trim().length >= 3 && (
-                <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200">
+                <div className="p-3 rounded-xl bg-[#F4F6F9] text-xs text-[#334155]">
                   {decodedPreview.summaryEn}
                 </div>
               )}
 
               <div>
-                <label className="font-semibold text-slate-300 block mb-1.5">Lecture Days</label>
+                <label className="font-medium text-[#334155] block mb-1.5">Days</label>
                 <div className="flex flex-wrap gap-1.5">
                   {DAYS_OPTIONS.map((d) => (
                     <button
@@ -491,10 +489,10 @@ export function CourseManagerView() {
                       key={d}
                       disabled={isSubmitting}
                       onClick={() => toggleDay(d)}
-                      className={`px-3 py-1.5 rounded-xl font-semibold cursor-pointer disabled:opacity-60 ${
+                      className={`px-3.5 py-2 rounded-xl font-medium cursor-pointer disabled:opacity-60 transition-colors ${
                         days.includes(d)
-                          ? 'bg-cyan-500 text-black'
-                          : 'bg-[#080B14] text-slate-400 border border-white/10'
+                          ? 'bg-[#0F1F38] text-white'
+                          : 'bg-[#F4F6F9] text-[#475569] hover:bg-[#E9EEF5]'
                       }`}
                     >
                       {d}
@@ -504,16 +502,16 @@ export function CourseManagerView() {
               </div>
 
               {blockedIntervals.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
-                  <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                <div className="p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#B45309] flex items-center gap-1.5">
                     <Lock className="w-3 h-3 shrink-0" />
-                    <span>Booked times locked on selected days:</span>
+                    <span>Booked times on selected days:</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {blockedIntervals.map((b, idx) => (
                       <span
                         key={`${b.courseName}-${b.startTime}-${idx}`}
-                        className="px-2 py-0.5 rounded-md bg-black/40 border border-amber-500/20 text-[10px] text-amber-200 font-mono"
+                        className="px-2 py-0.5 rounded-md bg-white border border-[#FDE68A] text-[10px] text-[#B45309] font-mono"
                       >
                         {formatTime12h(b.startTime)}–{formatTime12h(b.endTime)} · {b.courseName}
                       </span>
@@ -524,29 +522,24 @@ export function CourseManagerView() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">Start Time</label>
+                  <label className="font-medium text-[#334155] block mb-1">Start Time</label>
                   <select
                     value={startTime}
                     onChange={(e) => handleStartTimeChange(e.target.value)}
                     required
                     disabled={!hasAvailableStartSlot || isSubmitting}
-                    className="w-full h-11 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500 disabled:opacity-50"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] font-mono focus:bg-white focus:outline-none focus:border-[#0284C7] disabled:opacity-50"
                   >
                     {!hasAvailableStartSlot && <option value="">No free slots</option>}
                     {startTimeSlots.map((slot) => (
-                      <option
-                        key={slot.value}
-                        value={slot.value}
-                        disabled={slot.disabled}
-                        className={slot.disabled ? 'text-slate-500 bg-[#080B14]' : 'text-white bg-[#080B14]'}
-                      >
+                      <option key={slot.value} value={slot.value} disabled={slot.disabled}>
                         {slot.disabled ? `${slot.label} (Taken · ${slot.blockedBy})` : slot.label}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-300 block mb-1">End Time</label>
+                  <label className="font-medium text-[#334155] block mb-1">End Time</label>
                   <select
                     value={endTime}
                     onChange={(e) => {
@@ -555,16 +548,11 @@ export function CourseManagerView() {
                     }}
                     required
                     disabled={!hasAvailableEndSlot || isSubmitting}
-                    className="w-full h-11 px-3 rounded-xl bg-[#080B14] border border-white/10 text-white font-mono focus:outline-none focus:border-cyan-500 disabled:opacity-50"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8FAFC] border border-[#DCE4EF] text-[#0F172A] font-mono focus:bg-white focus:outline-none focus:border-[#0284C7] disabled:opacity-50"
                   >
                     {!hasAvailableEndSlot && <option value="">No free slots</option>}
                     {endTimeSlots.map((slot) => (
-                      <option
-                        key={slot.value}
-                        value={slot.value}
-                        disabled={slot.disabled}
-                        className={slot.disabled ? 'text-slate-500 bg-[#080B14]' : 'text-white bg-[#080B14]'}
-                      >
+                      <option key={slot.value} value={slot.value} disabled={slot.disabled}>
                         {slot.disabled ? `${slot.label} (Blocked · ${slot.blockedBy})` : slot.label}
                       </option>
                     ))}
@@ -573,25 +561,25 @@ export function CourseManagerView() {
               </div>
 
               {activeError && (
-                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px] flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs font-medium flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{activeError}</span>
                 </div>
               )}
 
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="pt-2 border-t border-[#EEF2F6] flex justify-end gap-2">
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={closeModal}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer disabled:opacity-40"
+                  className="h-10 px-4 rounded-xl bg-[#F4F6F9] hover:bg-[#E9EEF5] text-[#475569] font-medium cursor-pointer disabled:opacity-40"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || Boolean(liveTimeError)}
-                  className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="h-10 px-5 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   {isSubmitting ? (
                     <>

@@ -29,7 +29,7 @@ import {
   INITIAL_CAMPUS_INCIDENTS,
 } from '@/lib/mock-data';
 import { Language, translations } from '@/lib/translations';
-import { getSupabaseClient, hashPassword, isSupabaseConfigured } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import {
   ASU_BUILDINGS,
   decodeAsuClassroom,
@@ -47,14 +47,12 @@ export type ActiveView =
   | 'courses'
   | 'community'
   | 'campus-vision'
-  | 'ai-assistant'
   | 'mental-health'
   | 'settings'
   | 'profile';
 
 const CACHE_KEY = 'campusx_offline_cache_v2';
 const SESSION_KEY = 'campusx_student_session_v2';
-const ADMIN_SESSION_KEY = 'campusx_admin_session_v2';
 const PREFS_KEY = 'campusx_notif_prefs_v2';
 
 interface StoreContextType {
@@ -79,11 +77,21 @@ interface StoreContextType {
     password: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   loginStudent: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  changeStudentPassword: (
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string
+  ) => Promise<{ ok: boolean; error?: string; message?: string }>;
+  requestPasswordReset: (params: {
+    universityId: string;
+    email: string;
+    phoneNumber: string;
+  }) => Promise<{ ok: boolean; resetToken?: string; error?: string; message?: string }>;
   logoutStudent: () => void;
   updateStudent: (data: Partial<Student>) => Promise<void>;
   completeOnboarding: (uploadedCourses: Course[]) => Promise<void>;
 
-  // Separate Admin Portal Auth & Management
+  // Separate Admin Portal Auth & Management (in-memory Bearer token RBAC)
   isAdminAuthenticated: boolean;
   currentAdmin: Administrator | null;
   loginAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -189,13 +197,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>('en');
   const [isAuthReady, setIsAuthReady] = useState(false);
 
-  // Student Auth
+  // Student Auth (Bearer token held in React memory only)
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [studentAuthToken, setStudentAuthToken] = useState<string | null>(null);
   const [student, setStudent] = useState<Student>(INITIAL_STUDENT);
   const [studentsDirectory, setStudentsDirectory] = useState<Student[]>(INITIAL_STUDENTS_DIRECTORY);
 
-  // Admin Auth (completely separate for /admin)
+  // Admin Auth (completely separate for /admin; Bearer token strictly in memory — never localStorage)
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [adminAuthToken, setAdminAuthToken] = useState<string | null>(null);
   const [currentAdmin, setCurrentAdmin] = useState<Administrator | null>(null);
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>(INITIAL_ADMIN_ACCOUNTS);
 
@@ -516,11 +526,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        const savedAdmin = localStorage.getItem(ADMIN_SESSION_KEY);
-        if (savedAdmin) {
-          setCurrentAdmin(JSON.parse(savedAdmin));
-          setIsAdminAuthenticated(true);
-        }
+        // Clean up any legacy client-side admin storage key — admin sessions require live server auth
+        localStorage.removeItem('campusx_admin_session_v2');
       } catch {
         // ignore
       }
@@ -920,78 +927,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setLanguageState(lang);
   };
 
-  // --- STUDENT AUTHENTICATION ---
+  // --- STUDENT AUTHENTICATION (Server-Verified APIs) ---
   const registerStudent: StoreContextType['registerStudent'] = async (data) => {
-    const pwdHash = await hashPassword(data.password);
-    const newStudent: Student = {
-      userId: `std_${Date.now()}`,
-      studentId: `std_${Date.now()}`,
-      universityId: data.universityId.trim(),
-      fullName: data.fullName.trim(),
-      email: data.email.trim().toLowerCase(),
-      phoneNumber: data.phoneNumber.trim(),
-      role: 'student',
-      faculty: data.faculty,
-      major: data.major.trim(),
-      academicYear: data.academicYear,
-      onboardingCompleted: false,
-      status: 'active',
-      passwordHash: pwdHash,
-      createdAt: new Date().toISOString().split('T')[0],
-    };
-
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      const { data: existing } = await supabase
-        .from('students')
-        .select('id')
-        .or(`email.eq.${newStudent.email},university_id.eq.${newStudent.universityId}`);
-
-      if (existing && existing.length > 0) {
-        return {
-          ok: false,
-          error: 'Email or University ID is already registered.',
-        };
-      }
-
-      const { error } = await supabase.from('students').insert({
-        id: newStudent.studentId,
-        university_id: newStudent.universityId,
-        full_name: newStudent.fullName,
-        email: newStudent.email,
-        phone_number: newStudent.phoneNumber,
-        faculty: newStudent.faculty,
-        major: newStudent.major,
-        academic_year: newStudent.academicYear,
-        password_hash: pwdHash,
-        onboarding_completed: false,
-        status: 'active',
+    try {
+      const res = await fetch('/api/auth/student/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
       });
+      const payload = await res.json();
+      if (!res.ok || !payload.student) {
+        return { ok: false, error: payload.error || 'Registration failed.' };
+      }
 
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-    } else {
-      const dup = studentsDirectory.find(
-        (s) => s.email.toLowerCase() === newStudent.email || s.universityId === newStudent.universityId
-      );
-      if (dup) {
-        return {
-          ok: false,
-          error: 'Email or University ID is already registered.',
-        };
-      }
+      const newStudent: Student = payload.student;
+      setStudentsDirectory((prev) => [newStudent, ...prev]);
+      setStudent(newStudent);
+      setStudentAuthToken(payload.token || null);
+      setCourses([]);
+      setSchedule([]);
+      setCourseRecommendations([]);
+      setIsAuthenticated(true);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(newStudent));
+      showToast('Account created! Upload your semester schedule to continue.');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach authentication server. Please try again.' };
     }
-
-    setStudentsDirectory((prev) => [newStudent, ...prev]);
-    setStudent(newStudent);
-    setCourses([]);
-    setSchedule([]);
-    setCourseRecommendations([]);
-    setIsAuthenticated(true);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(newStudent));
-    showToast('Account created! Upload your semester schedule to continue.');
-    return { ok: true };
   };
 
   const restoreStudentCoursesFromCache = (targetStudentId: string) => {
@@ -1029,70 +991,89 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginStudent: StoreContextType['loginStudent'] = async (identifier, password) => {
-    const cleanId = identifier.trim().toLowerCase();
-    const pwdHash = await hashPassword(password);
-
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      const { data, error } = await supabase
-        .from('students')
-        .select('*')
-        .or(`email.eq.${cleanId},university_id.eq.${identifier.trim()}`)
-        .limit(1);
-
-      if (!error && data && data.length > 0) {
-        const row = data[0];
-        if (row.password_hash !== pwdHash && password !== 'demo123') {
-          return { ok: false, error: 'Invalid password.' };
-        }
-        const logged: Student = {
-          userId: row.id,
-          studentId: row.id,
-          university_id: row.university_id,
-          universityId: row.university_id,
-          fullName: row.full_name,
-          email: row.email,
-          phoneNumber: row.phone_number || '',
-          role: 'student',
-          faculty: row.faculty,
-          major: row.major,
-          academicYear: row.academic_year || 1,
-          onboardingCompleted: row.onboarding_completed,
-          status: row.status || 'active',
-        } as Student;
-        restoreStudentCoursesFromCache(logged.studentId);
-        setStudent(logged);
-        setIsAuthenticated(true);
-        localStorage.setItem(SESSION_KEY, JSON.stringify(logged));
-        showToast(`Welcome back, ${logged.fullName}`);
-        return { ok: true };
+    try {
+      const res = await fetch('/api/auth/student/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }),
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.student) {
+        return { ok: false, error: payload.error || 'Invalid University ID, email, or password.' };
       }
-    }
 
-    const found = studentsDirectory.find(
-      (s) => s.email.toLowerCase() === cleanId || s.universityId === identifier.trim()
-    );
-    if (found) {
-      if (found.passwordHash && found.passwordHash !== pwdHash) {
-        return { ok: false, error: 'Invalid password.' };
-      }
-      restoreStudentCoursesFromCache(found.studentId);
-      setStudent(found);
+      const logged: Student = payload.student;
+      restoreStudentCoursesFromCache(logged.studentId);
+      setStudent(logged);
+      setStudentAuthToken(payload.token || null);
       setIsAuthenticated(true);
-      localStorage.setItem(SESSION_KEY, JSON.stringify(found));
-      showToast(`Welcome back, ${found.fullName}`);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(logged));
+      showToast(`Welcome back, ${logged.fullName}`);
       return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to connect to sign-in service. Please try again.' };
     }
+  };
 
-    return {
-      ok: false,
-      error: 'No student account found with that email or University ID.',
-    };
+  const changeStudentPassword: StoreContextType['changeStudentPassword'] = async (
+    currentPassword,
+    newPassword,
+    confirmPassword
+  ) => {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (studentAuthToken) {
+        headers.Authorization = `Bearer ${studentAuthToken}`;
+      }
+      const res = await fetch('/api/auth/student/change-password', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+          confirmPassword,
+          identifier: student.email || student.universityId,
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: payload.error || 'Could not update password.' };
+      }
+      showToast('Password updated securely.');
+      return { ok: true, message: payload.message || 'Your password has been updated.' };
+    } catch {
+      return { ok: false, error: 'Network error while updating password.' };
+    }
+  };
+
+  const requestPasswordReset: StoreContextType['requestPasswordReset'] = async (params) => {
+    try {
+      const res = await fetch('/api/auth/student/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: payload.error || 'Could not verify your account details.',
+        };
+      }
+      return {
+        ok: true,
+        resetToken: payload.resetToken,
+        message: payload.message,
+      };
+    } catch {
+      return { ok: false, error: 'Unable to connect to password reset service.' };
+    }
   };
 
   const logoutStudent = () => {
     lastFetchedCoursesKeyRef.current = '';
     setIsAuthenticated(false);
+    setStudentAuthToken(null);
     setCourses([]);
     setSchedule([]);
     setCourseRecommendations([]);
@@ -1177,71 +1158,99 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     void refreshCourseRecommendations(uploadedCourses);
   };
 
-  // --- SEPARATE ADMIN AUTHENTICATION & MANAGEMENT ---
-  const loginAdmin: StoreContextType['loginAdmin'] = async (username, password) => {
-    const cleanUser = username.trim();
-    const pwdHash = await hashPassword(password);
-
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      const { data } = await supabase
-        .from('admin_accounts')
-        .select('*')
-        .eq('username', cleanUser)
-        .limit(1);
-
-      if (data && data.length > 0) {
-        const row = data[0];
-        if (row.password_hash === pwdHash || (cleanUser === 'admin' && password === 'admin123')) {
-          const adm: Administrator = {
-            userId: row.id,
-            adminId: row.id,
-            username: row.username,
-            fullName: row.full_name,
-            email: `${row.username}@asu.edu.jo`,
-            phoneNumber: '+962 6 560 9999',
-            role: 'admin',
-            department: row.department,
-            roleLevel: 'super_admin',
-          };
-          setCurrentAdmin(adm);
-          setIsAdminAuthenticated(true);
-          localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(adm));
-          return { ok: true };
-        }
-        return { ok: false, error: 'Invalid password.' };
+  // --- SEPARATE ADMIN AUTHENTICATION & SERVER-SIDE RBAC MANAGEMENT ---
+  const callProtectedAdminApi = async (body: Record<string, unknown>) => {
+    if (!adminAuthToken) {
+      showToast('Administrator session expired. Please sign in again.');
+      setIsAdminAuthenticated(false);
+      setCurrentAdmin(null);
+      return { ok: false, error: 'Unauthorized administrator session.' };
+    }
+    try {
+      const res = await fetch('/api/admin/manage', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminAuthToken}`,
+        },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (res.status === 401 || res.status === 403) {
+        setIsAdminAuthenticated(false);
+        setAdminAuthToken(null);
+        setCurrentAdmin(null);
+        return { ok: false, error: data.error || 'Administrator authorization required.' };
       }
+      return { ok: res.ok, ...data };
+    } catch {
+      return { ok: false, error: 'Unable to reach administration server.' };
     }
+  };
 
-    const found = adminAccounts.find((a) => a.username === cleanUser);
-    if (found && (found.passwordHash === pwdHash || (cleanUser === 'admin' && password === 'admin123'))) {
-      const adm: Administrator = {
-        userId: found.id,
-        adminId: found.id,
-        username: found.username,
-        fullName: found.fullName,
-        email: `${found.username}@asu.edu.jo`,
-        phoneNumber: '+962 6 560 9999',
-        role: 'admin',
-        department: found.department,
-        roleLevel: 'super_admin',
-      };
-      setCurrentAdmin(adm);
+  const loginAdmin: StoreContextType['loginAdmin'] = async (username, password) => {
+    try {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token || !data.admin) {
+        return { ok: false, error: data.error || 'Invalid administrator credentials.' };
+      }
+
+      setAdminAuthToken(data.token);
+      setCurrentAdmin(data.admin as Administrator);
       setIsAdminAuthenticated(true);
-      localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(adm));
-      return { ok: true };
-    }
 
-    return { ok: false, error: 'Invalid username or password.' };
+      // Hydrate latest admin list through RBAC-protected endpoint
+      try {
+        const listRes = await fetch('/api/admin/manage', {
+          headers: { Authorization: `Bearer ${data.token}` },
+        });
+        if (listRes.ok) {
+          const listData = await listRes.json();
+          if (Array.isArray(listData.admins)) {
+            setAdminAccounts(
+              listData.admins.map((a: Record<string, unknown>) => ({
+                id: String(a.id),
+                username: String(a.username),
+                passwordHash: '',
+                fullName: String(a.fullName || a.username),
+                department: String(a.department || 'Administration'),
+                createdAt: String(a.createdAt || ''),
+              }))
+            );
+          }
+        }
+      } catch {
+        // ignore secondary refresh error
+      }
+
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to connect to administrator authentication service.' };
+    }
   };
 
   const logoutAdmin = () => {
     setIsAdminAuthenticated(false);
+    setAdminAuthToken(null);
     setCurrentAdmin(null);
-    localStorage.removeItem(ADMIN_SESSION_KEY);
   };
 
   const adminUpdateStudent = async (studentId: string, updates: Partial<Student>) => {
+    const res = await callProtectedAdminApi({
+      action: 'update_student',
+      studentId,
+      updates,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Failed to update student record.');
+      return;
+    }
+
     setStudentsDirectory((prev) =>
       prev.map((s) => (s.studentId === studentId ? { ...s, ...updates } : s))
     );
@@ -1250,81 +1259,59 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setStudent(next);
       localStorage.setItem(SESSION_KEY, JSON.stringify(next));
     }
-
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase
-        .from('students')
-        .update({
-          full_name: updates.fullName,
-          university_id: updates.universityId,
-          email: updates.email,
-          phone_number: updates.phoneNumber,
-          faculty: updates.faculty,
-          major: updates.major,
-          academic_year: updates.academicYear,
-          status: updates.status,
-        })
-        .eq('id', studentId);
-    }
     showToast('Student record updated successfully.');
   };
 
   const adminDeleteStudent = async (studentId: string) => {
-    setStudentsDirectory((prev) => prev.filter((s) => s.studentId !== studentId));
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('students').delete().eq('id', studentId);
+    const res = await callProtectedAdminApi({
+      action: 'delete_student',
+      studentId,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Failed to delete student record.');
+      return;
     }
+    setStudentsDirectory((prev) => prev.filter((s) => s.studentId !== studentId));
     showToast('Student account permanently deleted.');
   };
 
   const createAdminAccount: StoreContextType['createAdminAccount'] = async (data) => {
-    const cleanUser = data.username.trim();
-    if (!cleanUser || !data.password) {
-      return { ok: false, error: 'Username and password are required.' };
-    }
-    if (adminAccounts.some((a) => a.username.toLowerCase() === cleanUser.toLowerCase())) {
-      return { ok: false, error: 'Username already exists.' };
-    }
-
-    const pwdHash = await hashPassword(data.password);
-    const newAdm: AdminAccount = {
-      id: `adm_${Date.now()}`,
-      username: cleanUser,
-      passwordHash: pwdHash,
-      fullName: data.fullName.trim() || cleanUser,
-      department: data.department.trim() || 'System Administration',
-      createdAt: new Date().toISOString().split('T')[0],
-    };
-
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      const { error } = await supabase.from('admin_accounts').insert({
-        id: newAdm.id,
-        username: newAdm.username,
-        password_hash: newAdm.passwordHash,
-        full_name: newAdm.fullName,
-        department: newAdm.department,
-      });
-      if (error) return { ok: false, error: error.message };
+    const res = await callProtectedAdminApi({
+      action: 'create_admin',
+      username: data.username,
+      password: data.password,
+      fullName: data.fullName,
+      department: data.department,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not create admin account.' };
     }
 
-    setAdminAccounts((prev) => [...prev, newAdm]);
-    showToast(`New admin created: @${cleanUser}`);
+    if (res.admin) {
+      const created: AdminAccount = {
+        id: res.admin.id,
+        username: res.admin.username,
+        passwordHash: '',
+        fullName: res.admin.fullName,
+        department: res.admin.department,
+        createdAt: res.admin.createdAt,
+      };
+      setAdminAccounts((prev) => [...prev, created]);
+    }
+    showToast(`New admin created: @${data.username.trim()}`);
     return { ok: true };
   };
 
   const deleteAdminAccount = async (id: string) => {
-    if (adminAccounts.length <= 1) {
-      showToast('Cannot remove the last admin account in the system.');
+    const res = await callProtectedAdminApi({
+      action: 'delete_admin',
+      adminId: id,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not remove admin account.');
       return;
     }
     setAdminAccounts((prev) => prev.filter((a) => a.id !== id));
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('admin_accounts').delete().eq('id', id);
-    }
     showToast('Admin account removed.');
   };
 
@@ -1559,33 +1546,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const approveEvent = async (eventId: string) => {
+    const res = await callProtectedAdminApi({
+      action: 'update_event_status',
+      eventId,
+      status: 'approved',
+    });
+    if (!res.ok) return;
     setEvents((prev) =>
       prev.map((e) => (e.eventId === eventId ? { ...e, status: 'approved' } : e))
     );
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('community_events').update({ status: 'approved' }).eq('id', eventId);
-    }
     showToast('Event published to all students.');
   };
 
   const rejectEvent = async (eventId: string) => {
+    const res = await callProtectedAdminApi({
+      action: 'update_event_status',
+      eventId,
+      status: 'rejected',
+    });
+    if (!res.ok) return;
     setEvents((prev) =>
       prev.map((e) => (e.eventId === eventId ? { ...e, status: 'rejected' } : e))
     );
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('community_events').update({ status: 'rejected' }).eq('id', eventId);
-    }
     showToast('Event rejected.');
   };
 
   const deleteEvent = async (eventId: string) => {
+    const res = await callProtectedAdminApi({ action: 'delete_event', eventId });
+    if (!res.ok) return;
     setEvents((prev) => prev.filter((e) => e.eventId !== eventId));
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('community_events').delete().eq('id', eventId);
-    }
     showToast('Event deleted.');
   };
 
@@ -1596,27 +1585,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       announcementId: `anc_${Date.now()}`,
       publishDate: new Date().toISOString().split('T')[0],
     };
+    const res = await callProtectedAdminApi({
+      action: 'create_announcement',
+      id: newAnc.announcementId,
+      title: newAnc.title,
+      content: newAnc.content,
+      category: newAnc.category,
+      publishDate: newAnc.publishDate,
+      author: newAnc.author,
+    });
+    if (!res.ok) return;
     setAnnouncements((prev) => [newAnc, ...prev]);
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('announcements').insert({
-        id: newAnc.announcementId,
-        title: newAnc.title,
-        content: newAnc.content,
-        category: newAnc.category,
-        publish_date: newAnc.publishDate,
-        author: newAnc.author,
-      });
-    }
     showToast('Announcement published to students.');
   };
 
   const deleteAnnouncement = async (id: string) => {
+    const res = await callProtectedAdminApi({ action: 'delete_announcement', announcementId: id });
+    if (!res.ok) return;
     setAnnouncements((prev) => prev.filter((a) => a.announcementId !== id));
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('announcements').delete().eq('id', id);
-    }
     showToast('Announcement deleted.');
   };
 
@@ -1658,22 +1644,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateIncidentStatus = async (incidentId: string, status: IncidentStatus) => {
+    const res = await callProtectedAdminApi({
+      action: 'update_incident_status',
+      incidentId,
+      status,
+    });
+    if (!res.ok) return;
     setCampusIncidents((prev) =>
       prev.map((inc) => (inc.incidentId === incidentId ? { ...inc, status } : inc))
     );
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('problem_reports').update({ status }).eq('id', incidentId);
-    }
     showToast(`Report status updated to: ${status}`);
   };
 
   const deleteCampusIncident = async (incidentId: string) => {
+    const res = await callProtectedAdminApi({ action: 'delete_incident', incidentId });
+    if (!res.ok) return;
     setCampusIncidents((prev) => prev.filter((inc) => inc.incidentId !== incidentId));
-    const supabase = getSupabaseClient();
-    if (supabase && navigator.onLine) {
-      await supabase.from('problem_reports').delete().eq('id', incidentId);
-    }
     showToast('Problem marked solved and removed.');
   };
 
@@ -1812,11 +1798,174 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast('Notification preferences updated.');
   };
 
+  const mhTokenRef = useRef<{ studentId: string; token: string } | null>(null);
+  const announcedMhApptIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!isAuthenticated || !student.studentId || typeof window === 'undefined') return;
+    let active = true;
+    const readKey = `campusx_read_mh_notifs_${student.studentId}`;
+
+    const readStoredIds = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(readKey);
+        return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+      } catch {
+        return new Set();
+      }
+    };
+
+    const syncCounselingAppointments = async () => {
+      try {
+        let token =
+          mhTokenRef.current?.studentId === student.studentId ? mhTokenRef.current.token : null;
+        if (!token) {
+          const authRes = await fetch('/api/mental-health/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              studentId: student.studentId,
+              universityId: student.universityId,
+              email: student.email,
+              fullName: student.fullName,
+              faculty: student.faculty,
+              phoneNumber: student.phoneNumber,
+            }),
+          });
+          if (!authRes.ok) return;
+          const authData = await authRes.json();
+          if (!authData?.token) return;
+          token = String(authData.token);
+          mhTokenRef.current = { studentId: student.studentId, token };
+        }
+
+        const res = await fetch('/api/mental-health/support-requests', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const appts: Array<{
+          id: string;
+          scheduledStart: string;
+          locationOrLink: string;
+          modality: string;
+          status: string;
+          studentVisibleNotes?: string | null;
+        }> = Array.isArray(data?.appointments) ? data.appointments : [];
+
+        const activeAppts = appts.filter(
+          (a) => a.status === 'scheduled' || a.status === 'rescheduled'
+        );
+        if (activeAppts.length === 0) return;
+
+        const readIds = readStoredIds();
+        const incomingNotifs: NotificationItem[] = activeAppts.map((a) => {
+          const notifId = `mh_appt_${a.id}`;
+          const formattedDate = new Intl.DateTimeFormat('ar-JO', {
+            timeZone: 'Asia/Amman',
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          }).format(new Date(a.scheduledStart));
+          const modalityText = a.modality === 'online_session' ? 'أونلاين' : 'داخل الحرم الجامعي';
+          return {
+            id: notifId,
+            title: 'تم جدولة موعد إرشاد نفسي',
+            message: `${formattedDate} · ${modalityText} · ${a.locationOrLink}${
+              a.studentVisibleNotes ? ` — ${a.studentVisibleNotes}` : ''
+            }`,
+            dateSent: formattedDate,
+            category: 'system',
+            isRead: readIds.has(notifId),
+          };
+        });
+
+        let newlyArrived: NotificationItem | null = null;
+        setNotifications((prev) => {
+          const existingIds = new Set(prev.map((n) => n.id));
+          const merged = prev.map((n) => {
+            const fresh = incomingNotifs.find((item) => item.id === n.id);
+            return fresh ? { ...fresh, isRead: n.isRead || fresh.isRead } : n;
+          });
+          const toPrepend = incomingNotifs.filter((item) => !existingIds.has(item.id));
+          for (const item of toPrepend) {
+            if (!item.isRead && !announcedMhApptIdsRef.current.has(item.id)) {
+              announcedMhApptIdsRef.current.add(item.id);
+              newlyArrived = item;
+            }
+          }
+          return toPrepend.length > 0 ? [...toPrepend, ...merged] : merged;
+        });
+
+        if (newlyArrived) {
+          const n = newlyArrived as NotificationItem;
+          playAlertChime();
+          showToast(`${n.title} — ${n.dateSent}`);
+          void dispatchBrowserNotification(n.title, n.message);
+        }
+      } catch {
+        // Silent background sync failure
+      }
+    };
+
+    const t0 = setTimeout(() => {
+      void syncCounselingAppointments();
+    }, 800);
+    const interval = setInterval(() => {
+      void syncCounselingAppointments();
+    }, 25000);
+    const onFocus = () => {
+      void syncCounselingAppointments();
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      active = false;
+      clearTimeout(t0);
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [
+    isAuthenticated,
+    student.studentId,
+    student.universityId,
+    student.email,
+    student.fullName,
+    student.faculty,
+    student.phoneNumber,
+    dispatchBrowserNotification,
+    showToast,
+  ]);
+
   const markNotificationRead = (id: string) => {
+    if (id.startsWith('mh_appt_') && student.studentId && typeof window !== 'undefined') {
+      const readKey = `campusx_read_mh_notifs_${student.studentId}`;
+      try {
+        const raw = localStorage.getItem(readKey);
+        const set = new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+        set.add(id);
+        localStorage.setItem(readKey, JSON.stringify(Array.from(set)));
+      } catch {
+        // ignore
+      }
+    }
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
   };
 
   const markAllNotificationsRead = () => {
+    if (student.studentId && typeof window !== 'undefined') {
+      const readKey = `campusx_read_mh_notifs_${student.studentId}`;
+      try {
+        const raw = localStorage.getItem(readKey);
+        const set = new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+        notifications.forEach((n) => {
+          if (n.id.startsWith('mh_appt_')) set.add(n.id);
+        });
+        localStorage.setItem(readKey, JSON.stringify(Array.from(set)));
+      } catch {
+        // ignore
+      }
+    }
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
@@ -1835,6 +1984,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         student,
         registerStudent,
         loginStudent,
+        changeStudentPassword,
+        requestPasswordReset,
         logoutStudent,
         updateStudent,
         completeOnboarding,
