@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStudentActor } from '@/lib/mental-health/security/auth';
+import { issueSignedToken, requireStudentActor } from '@/lib/mental-health/security/auth';
 import {
   consentSubmitSchema,
   CURRENT_CONSENT_VERSION,
@@ -16,47 +16,66 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+};
+
 export async function GET(req: NextRequest) {
   const actor = requireStudentActor(req);
   if (!actor) {
     return NextResponse.json({ error: 'Unauthorized student session.' }, { status: 401 });
   }
 
+  const hasTokenConsent = actor.consentVersion === CURRENT_CONSENT_VERSION;
+
   try {
     const [consent, profile] = await Promise.all([
-      getActiveConsent(actor.studentId),
+      getActiveConsent(actor.studentId).catch((err) => {
+        if (hasTokenConsent) return null;
+        throw err;
+      }),
       getOrCreateProfile(actor.studentId),
     ]);
 
+    const hasDbConsent = Boolean(
+      consent &&
+        consent.acceptedSupportScope &&
+        consent.acceptedPrivacyNotice &&
+        consent.consentVersion === CURRENT_CONSENT_VERSION &&
+        !consent.withdrawnAt
+    );
+
+    const effectiveConsent = hasDbConsent || hasTokenConsent;
+    const refreshedToken = effectiveConsent
+      ? issueSignedToken({
+          role: 'student',
+          studentId: actor.studentId,
+          universityId: actor.universityId,
+          email: actor.email,
+          fullName: actor.fullName,
+          consentVersion: CURRENT_CONSENT_VERSION,
+          consentAcceptedAt:
+            consent?.acceptedAt || actor.consentAcceptedAt || new Date().toISOString(),
+          allowLongTermSummary:
+            consent?.allowLongTermSummary ?? actor.allowLongTermSummary ?? false,
+        }).token
+      : undefined;
+
     return NextResponse.json(
       {
-        hasActiveConsent: Boolean(
-          consent &&
-            consent.acceptedSupportScope &&
-            consent.acceptedPrivacyNotice &&
-            consent.consentVersion === CURRENT_CONSENT_VERSION &&
-            !consent.withdrawnAt
-        ),
+        hasActiveConsent: effectiveConsent,
         currentVersion: CURRENT_CONSENT_VERSION,
         consent,
         profile,
+        ...(refreshedToken ? { token: refreshedToken } : {}),
         storageMode: getStorageMode(),
       },
-      {
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        },
-      }
+      { headers: NO_STORE_HEADERS }
     );
   } catch {
     return NextResponse.json(
       { error: 'Unable to verify consent status right now. Please retry shortly.' },
-      {
-        status: 503,
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        },
-      }
+      { status: 503, headers: NO_STORE_HEADERS }
     );
   }
 }
@@ -85,6 +104,17 @@ export async function POST(req: NextRequest) {
       preferredLanguage: parsed.data.preferredLanguage,
     });
 
+    const refreshed = issueSignedToken({
+      role: 'student',
+      studentId: actor.studentId,
+      universityId: actor.universityId,
+      email: actor.email,
+      fullName: actor.fullName,
+      consentVersion: saved.consentVersion,
+      consentAcceptedAt: saved.acceptedAt,
+      allowLongTermSummary: saved.allowLongTermSummary,
+    });
+
     await recordAuditLog({
       actorRole: 'student',
       actorId: actor.studentId,
@@ -97,9 +127,15 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({ ok: true, consent: saved });
+    return NextResponse.json(
+      { ok: true, consent: saved, token: refreshed.token },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch {
-    return NextResponse.json({ error: 'Could not save consent record.' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Could not save consent record.' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -116,6 +152,14 @@ export async function DELETE(req: NextRequest) {
     deletedSessions = await deleteAllStudentSessions(actor.studentId);
   }
 
+  const cleared = issueSignedToken({
+    role: 'student',
+    studentId: actor.studentId,
+    universityId: actor.universityId,
+    email: actor.email,
+    fullName: actor.fullName,
+  });
+
   await recordAuditLog({
     actorRole: 'student',
     actorId: actor.studentId,
@@ -124,5 +168,8 @@ export async function DELETE(req: NextRequest) {
     metadata: { deleteHistory, deletedSessions },
   });
 
-  return NextResponse.json({ ok: true, deletedSessions });
+  return NextResponse.json(
+    { ok: true, deletedSessions, token: cleared.token },
+    { headers: NO_STORE_HEADERS }
+  );
 }

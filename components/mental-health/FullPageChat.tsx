@@ -141,6 +141,14 @@ export function FullPageChat({
     resetIdleTimer();
 
     try {
+      const recentTurns = messages
+        .filter((m) => m.sender === 'student' || m.sender === 'assistant')
+        .slice(-6)
+        .map((m) => ({
+          sender: m.sender as 'student' | 'assistant',
+          content: m.content.slice(0, 2800),
+        }));
+
       const res = await fetch('/api/mental-health/chat', {
         method: 'POST',
         headers: {
@@ -153,6 +161,7 @@ export function FullPageChat({
           message: clean,
           preferredLanguage: language,
           stream: true,
+          ...(recentTurns.length > 0 ? { recentTurns } : {}),
         }),
         signal: controller.signal,
       });

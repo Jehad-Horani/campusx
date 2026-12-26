@@ -8,6 +8,9 @@ export type VerifiedActor =
       universityId: string;
       email: string;
       fullName: string;
+      consentVersion?: string;
+      consentAcceptedAt?: string;
+      allowLongTermSummary?: boolean;
       exp: number;
     }
   | {

@@ -9,6 +9,7 @@ export const studentSessionAuthSchema = z.object({
   fullName: z.string().trim().min(1).max(160).optional(),
   faculty: z.string().trim().max(160).optional(),
   phoneNumber: z.string().trim().max(40).optional(),
+  existingConsentToken: z.string().trim().max(2500).optional(),
 });
 
 export const consentSubmitSchema = z.object({
@@ -38,6 +39,15 @@ export const chatMessageInputSchema = z.object({
   message: z.string().trim().min(1, 'Message cannot be empty').max(3000, 'Message is too long'),
   preferredLanguage: z.enum(['ar', 'en']).default('ar'),
   stream: z.boolean().optional(),
+  recentTurns: z
+    .array(
+      z.object({
+        sender: z.enum(['student', 'assistant']),
+        content: z.string().trim().min(1).max(3000),
+      })
+    )
+    .max(8)
+    .optional(),
 });
 
 export const supportRequestCreateSchema = z.object({

@@ -96,42 +96,51 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { message, preferredLanguage } = parsed.data;
+    const { message, preferredLanguage, recentTurns } = parsed.data;
     const requestedSessionId = parsed.data.sessionId || undefined;
 
     // Evaluate deterministic rule-based safety engine synchronously (< 1ms)
     const ruleCheck = evaluateRuleBasedSafety(message, preferredLanguage);
     const activeLang: MHLanguage = ruleCheck.detectedLanguage;
 
+    const hasSignedTokenConsent = actor.consentVersion === CURRENT_CONSENT_VERSION;
+
     // Parallelize independent DB reads in a single round-trip!
     // Kick off resources lookup in parallel; in streaming mode we only await it after tokens finish.
     const resourcesPromise = getCachedResources();
     const [consent, existingSession, existingHistory] = await Promise.all([
-      getActiveConsent(actor.studentId),
-      requestedSessionId ? getStudentSessionById(requestedSessionId, actor.studentId) : Promise.resolve(null),
-      requestedSessionId ? listSessionMessages(requestedSessionId, actor.studentId, 8) : Promise.resolve([]),
+      getActiveConsent(actor.studentId).catch((err) => {
+        if (hasSignedTokenConsent) return null;
+        throw err;
+      }),
+      requestedSessionId
+        ? getStudentSessionById(requestedSessionId, actor.studentId).catch(() => null)
+        : Promise.resolve(null),
+      requestedSessionId
+        ? listSessionMessages(requestedSessionId, actor.studentId, 8).catch(() => [])
+        : Promise.resolve([]),
     ]);
 
-    if (
-      !consent ||
-      !consent.acceptedSupportScope ||
-      !consent.acceptedPrivacyNotice ||
-      consent.consentVersion !== CURRENT_CONSENT_VERSION ||
-      consent.withdrawnAt
-    ) {
+    const hasDbConsent = Boolean(
+      consent &&
+        consent.acceptedSupportScope &&
+        consent.acceptedPrivacyNotice &&
+        consent.consentVersion === CURRENT_CONSENT_VERSION &&
+        !consent.withdrawnAt
+    );
+
+    if (!hasDbConsent && !hasSignedTokenConsent) {
       return NextResponse.json(
         {
           error: 'Explicit mental health support consent is required before starting a chat.',
+          errorAr: 'يرجى الموافقة على شروط الخصوصية وحدود الدعم أولاً قبل بدء المحادثة.',
           code: 'CONSENT_REQUIRED',
         },
         { status: 403 }
       );
     }
 
-    if (requestedSessionId && !existingSession) {
-      return NextResponse.json({ error: 'Chat session not found.' }, { status: 404 });
-    }
-
+    // If a stateless container instance doesn't have an in-memory session, seamlessly create a fresh one
     const session =
       existingSession ||
       (await createChatSession({
@@ -140,7 +149,18 @@ export async function POST(req: NextRequest) {
         neutralTitle: activeLang === 'ar' ? 'مساحة حديث خاصة' : 'Private Check-In Session',
       }));
 
-    const recentHistory = existingSession ? existingHistory : [];
+    const recentHistory =
+      existingSession && existingHistory.length > 0
+        ? existingHistory
+        : (recentTurns || []).map((t, idx) => ({
+            id: `client_turn_${idx}`,
+            sessionId: session.id,
+            studentId: actor.studentId,
+            sender: t.sender,
+            content: t.content,
+            routeType: 'initial_support' as const,
+            createdAt: new Date().toISOString(),
+          }));
 
     const ruleSafetyHint = [
       `rule_route=${ruleCheck.route}`,

@@ -42,6 +42,7 @@ interface MentalHealthModuleProps {
 }
 
 const getConsentCacheKey = (sid: string) => `campusx_mh_consent_v1_${sid}`;
+const getSignedTokenCacheKey = (sid: string) => `campusx_mh_signed_token_v1_${sid}`;
 
 function readCachedConsent(sid: string): boolean {
   try {
@@ -58,6 +59,28 @@ function writeCachedConsent(sid: string, active: boolean): void {
       localStorage.setItem(getConsentCacheKey(sid), '1');
     } else {
       localStorage.removeItem(getConsentCacheKey(sid));
+    }
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+function readCachedSignedToken(sid: string): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem(getSignedTokenCacheKey(sid));
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedSignedToken(sid: string, signedToken: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (signedToken) {
+      localStorage.setItem(getSignedTokenCacheKey(sid), signedToken);
+    } else {
+      localStorage.removeItem(getSignedTokenCacheKey(sid));
     }
   } catch {
     // ignore storage quota/privacy restrictions
@@ -127,6 +150,10 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       const activeConsent = Boolean(cData.hasActiveConsent);
       setHasConsent(activeConsent);
       writeCachedConsent(sid, activeConsent);
+      if (activeConsent && typeof cData.token === 'string' && cData.token) {
+        setToken(cData.token);
+        writeCachedSignedToken(sid, cData.token);
+      }
       setProfile(cData.profile || null);
       if (cData.profile?.latestCheckInMood) {
         setSelectedMood(cData.profile.latestCheckInMood);
@@ -164,6 +191,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       setIsInitializing(true);
       setInitError(null);
       try {
+        const priorSignedToken = readCachedSignedToken(student.studentId);
         const res = await fetch('/api/mental-health/auth/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -174,6 +202,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
             fullName: student.fullName,
             faculty: student.faculty,
             phoneNumber: student.phoneNumber,
+            ...(priorSignedToken ? { existingConsentToken: priorSignedToken } : {}),
           }),
         });
         const data = await res.json();
@@ -183,6 +212,9 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
         if (!active) return;
         initializedStudentIdRef.current = student.studentId;
         setToken(data.token);
+        if (data.hasActiveConsent) {
+          writeCachedSignedToken(student.studentId, data.token);
+        }
         await loadStudentWorkspace(data.token, student.studentId);
       } catch (err) {
         if (active) {
@@ -247,6 +279,12 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
         setConsentError(data.error || 'Could not save consent.');
         return;
       }
+      if (typeof data.token === 'string' && data.token) {
+        setToken(data.token);
+        if (student.studentId) {
+          writeCachedSignedToken(student.studentId, data.token);
+        }
+      }
       if (student.studentId) {
         writeCachedConsent(student.studentId, true);
       }
@@ -303,8 +341,13 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.token === 'string' && data.token) {
+        setToken(data.token);
+      }
       if (student.studentId) {
         writeCachedConsent(student.studentId, false);
+        writeCachedSignedToken(student.studentId, null);
       }
       setHasConsent(false);
       setIsFullPageChatOpen(false);
