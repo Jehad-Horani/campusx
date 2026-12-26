@@ -9,6 +9,8 @@ import {
   verifyStudentIdentityInDb,
 } from '@/lib/mental-health/db/repository';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get('x-forwarded-for') || 'local';

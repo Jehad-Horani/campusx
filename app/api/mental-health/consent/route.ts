@@ -14,30 +14,51 @@ import {
   withdrawConsent,
 } from '@/lib/mental-health/db/repository';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: NextRequest) {
   const actor = requireStudentActor(req);
   if (!actor) {
     return NextResponse.json({ error: 'Unauthorized student session.' }, { status: 401 });
   }
 
-  const [consent, profile] = await Promise.all([
-    getActiveConsent(actor.studentId),
-    getOrCreateProfile(actor.studentId),
-  ]);
+  try {
+    const [consent, profile] = await Promise.all([
+      getActiveConsent(actor.studentId),
+      getOrCreateProfile(actor.studentId),
+    ]);
 
-  return NextResponse.json({
-    hasActiveConsent: Boolean(
-      consent &&
-        consent.acceptedSupportScope &&
-        consent.acceptedPrivacyNotice &&
-        consent.consentVersion === CURRENT_CONSENT_VERSION &&
-        !consent.withdrawnAt
-    ),
-    currentVersion: CURRENT_CONSENT_VERSION,
-    consent,
-    profile,
-    storageMode: getStorageMode(),
-  });
+    return NextResponse.json(
+      {
+        hasActiveConsent: Boolean(
+          consent &&
+            consent.acceptedSupportScope &&
+            consent.acceptedPrivacyNotice &&
+            consent.consentVersion === CURRENT_CONSENT_VERSION &&
+            !consent.withdrawnAt
+        ),
+        currentVersion: CURRENT_CONSENT_VERSION,
+        consent,
+        profile,
+        storageMode: getStorageMode(),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        },
+      }
+    );
+  } catch {
+    return NextResponse.json(
+      { error: 'Unable to verify consent status right now. Please retry shortly.' },
+      {
+        status: 503,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        },
+      }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {

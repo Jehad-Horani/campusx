@@ -216,6 +216,14 @@ export async function recordAuditLog(entry: {
 // ----------------------------------------------------------------------------
 // CONSENT & PROFILE
 // ----------------------------------------------------------------------------
+function cacheConsentInMemory(record: ConsentRecord): void {
+  const store = getMemoryStore();
+  store.consents = [
+    record,
+    ...store.consents.filter((c) => c.studentId !== record.studentId),
+  ];
+}
+
 export async function getActiveConsent(studentId: string): Promise<ConsentRecord | null> {
   const sb = getSupabaseServerClient();
   if (sb) {
@@ -228,7 +236,7 @@ export async function getActiveConsent(studentId: string): Promise<ConsentRecord
       .limit(1);
     if (!error && data && data.length > 0) {
       const r = data[0];
-      return {
+      const mapped: ConsentRecord = {
         id: r.id,
         studentId: r.student_id,
         consentVersion: r.consent_version,
@@ -238,8 +246,18 @@ export async function getActiveConsent(studentId: string): Promise<ConsentRecord
         acceptedAt: r.accepted_at,
         withdrawnAt: r.withdrawn_at,
       };
+      cacheConsentInMemory(mapped);
+      return mapped;
     }
-    if (!error) return null;
+    if (!error) {
+      return null;
+    }
+    // Transient Supabase read error: use cached consent if available, otherwise throw so API returns 503 instead of false hasActiveConsent=false
+    const cached = getMemoryStore()
+      .consents.filter((c) => c.studentId === studentId && !c.withdrawnAt)
+      .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))[0];
+    if (cached) return cached;
+    throw new Error(`Consent lookup failed: ${error.message || 'transient database error'}`);
   }
 
   const found = getMemoryStore()
@@ -269,7 +287,7 @@ export async function saveConsent(params: {
 
   const sb = getSupabaseServerClient();
   if (sb) {
-    const { error } = await sb.from('mental_health_consents').insert({
+    const payload = {
       id: record.id,
       student_id: record.studentId,
       consent_version: record.consentVersion,
@@ -277,17 +295,25 @@ export async function saveConsent(params: {
       accepted_privacy_notice: record.acceptedPrivacyNotice,
       allow_long_term_summary: record.allowLongTermSummary,
       accepted_at: record.acceptedAt,
-    });
-    if (!error) {
-      await upsertProfilePreferences(params.studentId, {
-        preferredLanguage: params.preferredLanguage,
-        allowLongTermMemory: params.allowLongTermSummary,
-      });
-      return record;
+    };
+    let { error } = await sb.from('mental_health_consents').insert(payload);
+    if (error) {
+      // Single retry for transient network hiccups
+      const retry = await sb.from('mental_health_consents').insert(payload);
+      error = retry.error;
     }
+    if (error) {
+      throw new Error(`Could not persist consent record: ${error.message}`);
+    }
+    cacheConsentInMemory(record);
+    await upsertProfilePreferences(params.studentId, {
+      preferredLanguage: params.preferredLanguage,
+      allowLongTermMemory: params.allowLongTermSummary,
+    });
+    return record;
   }
 
-  getMemoryStore().consents.push(record);
+  cacheConsentInMemory(record);
   await upsertProfilePreferences(params.studentId, {
     preferredLanguage: params.preferredLanguage,
     allowLongTermMemory: params.allowLongTermSummary,

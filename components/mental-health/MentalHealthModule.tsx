@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   HeartHandshake,
@@ -41,6 +41,29 @@ interface MentalHealthModuleProps {
   initialOpenChat?: boolean;
 }
 
+const getConsentCacheKey = (sid: string) => `campusx_mh_consent_v1_${sid}`;
+
+function readCachedConsent(sid: string): boolean {
+  try {
+    return typeof window !== 'undefined' && localStorage.getItem(getConsentCacheKey(sid)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeCachedConsent(sid: string, active: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (active) {
+      localStorage.setItem(getConsentCacheKey(sid), '1');
+    } else {
+      localStorage.removeItem(getConsentCacheKey(sid));
+    }
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
 export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModuleProps) {
   const { student, isAuthenticated, isAuthReady } = useStore();
 
@@ -70,10 +93,28 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
   const [isSavingCheckIn, setIsSavingCheckIn] = useState(false);
   const [checkInSavedBanner, setCheckInSavedBanner] = useState(false);
 
+  const initializedStudentIdRef = useRef<string | null>(null);
   const c = MH_COPY[language];
   const isRtl = language === 'ar';
 
-  const loadStudentWorkspace = useCallback(async (authToken: string) => {
+  // Refreshes ONLY support requests and appointments (never resets consent or disrupts chat)
+  const refreshSupportAndAppointments = useCallback(async (authToken: string) => {
+    try {
+      const supportRes = await fetch('/api/mental-health/support-requests', {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
+      if (supportRes.ok) {
+        const rData = await supportRes.json();
+        setSupportRequests(Array.isArray(rData.requests) ? rData.requests : []);
+        setAppointments(Array.isArray(rData.appointments) ? rData.appointments : []);
+      }
+    } catch {
+      // silent background refresh failure
+    }
+  }, []);
+
+  const loadStudentWorkspace = useCallback(async (authToken: string, sid: string) => {
     const headers = { Authorization: `Bearer ${authToken}` };
     const [consentRes, supportRes, resourcesRes] = await Promise.all([
       fetch('/api/mental-health/consent', { headers, cache: 'no-store' }),
@@ -83,12 +124,18 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
 
     if (consentRes.ok) {
       const cData = await consentRes.json();
-      setHasConsent(Boolean(cData.hasActiveConsent));
+      const activeConsent = Boolean(cData.hasActiveConsent);
+      setHasConsent(activeConsent);
+      writeCachedConsent(sid, activeConsent);
       setProfile(cData.profile || null);
       if (cData.profile?.latestCheckInMood) {
         setSelectedMood(cData.profile.latestCheckInMood);
       }
+    } else if (readCachedConsent(sid)) {
+      // Transient backend hiccup: keep previously verified consent instead of interrupting with ConsentModal
+      setHasConsent(true);
     }
+
     if (supportRes.ok) {
       const rData = await supportRes.json();
       setSupportRequests(Array.isArray(rData.requests) ? rData.requests : []);
@@ -106,7 +153,12 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
     async function init() {
       if (!isAuthReady) return;
       if (!isAuthenticated || !student.studentId) {
+        initializedStudentIdRef.current = null;
         setIsInitializing(false);
+        return;
+      }
+      // Avoid re-initializing and unmounting an active chat session if already initialized for this student
+      if (initializedStudentIdRef.current === student.studentId) {
         return;
       }
       setIsInitializing(true);
@@ -129,8 +181,9 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
           throw new Error(data.error || 'Could not initialize private wellbeing session.');
         }
         if (!active) return;
+        initializedStudentIdRef.current = student.studentId;
         setToken(data.token);
-        await loadStudentWorkspace(data.token);
+        await loadStudentWorkspace(data.token, student.studentId);
       } catch (err) {
         if (active) {
           setInitError(err instanceof Error ? err.message : 'Initialization failed.');
@@ -155,20 +208,21 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
     loadStudentWorkspace,
   ]);
 
+  // Background poll ONLY refreshes appointments & support requests, and pauses while chat is open
   useEffect(() => {
-    if (!token) return;
+    if (!token || !hasConsent || isFullPageChatOpen) return;
     const onFocus = () => {
-      void loadStudentWorkspace(token);
+      void refreshSupportAndAppointments(token);
     };
     const interval = setInterval(() => {
-      void loadStudentWorkspace(token);
+      void refreshSupportAndAppointments(token);
     }, 20000);
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
     };
-  }, [token, loadStudentWorkspace]);
+  }, [token, hasConsent, isFullPageChatOpen, refreshSupportAndAppointments]);
 
   const handleAcceptConsent = async (allowLongTermSummary: boolean) => {
     if (!token) return;
@@ -192,6 +246,9 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       if (!res.ok) {
         setConsentError(data.error || 'Could not save consent.');
         return;
+      }
+      if (student.studentId) {
+        writeCachedConsent(student.studentId, true);
       }
       setHasConsent(true);
     } catch {
@@ -246,6 +303,9 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
+      if (student.studentId) {
+        writeCachedConsent(student.studentId, false);
+      }
       setHasConsent(false);
       setIsFullPageChatOpen(false);
     }
@@ -374,7 +434,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
                 onClick={() => {
                   setActiveTab(item.id);
                   if (token && (item.id === 'support' || item.id === 'overview')) {
-                    void loadStudentWorkspace(token);
+                    void refreshSupportAndAppointments(token);
                   }
                 }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs whitespace-nowrap cursor-pointer transition-colors ${
@@ -583,7 +643,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
           appointments={appointments}
           crisisResources={crisisResources}
           onSubmitted={async () => {
-            await loadStudentWorkspace(token);
+            await refreshSupportAndAppointments(token);
           }}
         />
       )}
