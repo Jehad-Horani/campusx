@@ -1200,6 +1200,26 @@ export async function updateSupportRequestByCounselor(
 // ----------------------------------------------------------------------------
 // COUNSELORS
 // ----------------------------------------------------------------------------
+function mapCounselorPublicRow(r: Record<string, unknown>): CounselorPublicProfile {
+  return {
+    id: String(r.id),
+    email: String(r.email),
+    fullName: String(r.full_name),
+    displayTitle: String(r.display_title || 'University Counselor'),
+    specialization: String(r.specialization || 'Student Wellness & Academic Support'),
+    role: r.role === 'supervisor' ? 'supervisor' : 'counselor',
+    officeLocation: String(
+      r.office_location ||
+        'Deanship of Student Affairs — Building 10 (Counseling Unit)'
+    ),
+    languages: Array.isArray(r.languages)
+      ? r.languages.filter((l): l is MHLanguage => l === 'ar' || l === 'en')
+      : ['ar', 'en'],
+    isActive: Boolean(r.is_active),
+    createdAt: String(r.created_at || new Date().toISOString()),
+  };
+}
+
 export async function countCounselors(): Promise<number> {
   const sb = getSupabaseServerClient();
   if (sb) {
@@ -1225,17 +1245,8 @@ export async function findCounselorByEmail(
     if (!error && data && data.length > 0) {
       const r = data[0];
       return {
-        id: r.id,
-        email: r.email,
-        passwordHash: r.password_hash,
-        fullName: r.full_name,
-        displayTitle: r.display_title,
-        specialization: r.specialization,
-        role: r.role === 'supervisor' ? 'supervisor' : 'counselor',
-        officeLocation: r.office_location,
-        languages: Array.isArray(r.languages) ? r.languages : ['ar', 'en'],
-        isActive: Boolean(r.is_active),
-        createdAt: r.created_at,
+        ...mapCounselorPublicRow(r),
+        passwordHash: String(r.password_hash),
       };
     }
     if (!error) return null;
@@ -1247,6 +1258,51 @@ export async function findCounselorByEmail(
   return null;
 }
 
+export async function findCounselorById(
+  id: string
+): Promise<CounselorAccountRecord | null> {
+  const sb = getSupabaseServerClient();
+  if (sb) {
+    const { data, error } = await sb
+      .from('counselors')
+      .select('*')
+      .eq('id', id)
+      .limit(1);
+    if (!error && data && data.length > 0) {
+      const r = data[0];
+      return {
+        ...mapCounselorPublicRow(r),
+        passwordHash: String(r.password_hash),
+      };
+    }
+    if (!error) return null;
+  }
+
+  return getMemoryStore().counselors.get(id) || null;
+}
+
+export async function listAllCounselorsForAdmin(): Promise<CounselorPublicProfile[]> {
+  const sb = getSupabaseServerClient();
+  if (sb) {
+    const { data, error } = await sb
+      .from('counselors')
+      .select(
+        'id, email, full_name, display_title, specialization, role, office_location, languages, is_active, created_at'
+      )
+      .order('created_at', { ascending: false });
+    if (!error && data) {
+      return data.map((r) => mapCounselorPublicRow(r as Record<string, unknown>));
+    }
+  }
+
+  return Array.from(getMemoryStore().counselors.values())
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(({ passwordHash: _omit, ...pub }) => {
+      void _omit;
+      return pub;
+    });
+}
+
 export async function createCounselorAccount(params: {
   email: string;
   passwordHash: string;
@@ -1255,49 +1311,243 @@ export async function createCounselorAccount(params: {
   specialization: string;
   role: 'counselor' | 'supervisor';
   officeLocation?: string;
-}): Promise<CounselorPublicProfile> {
+  isActive?: boolean;
+}): Promise<
+  | { ok: true; counselor: CounselorPublicProfile }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const existing = await findCounselorByEmail(cleanEmail);
+  if (existing) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'A counselor account with this email already exists.',
+    };
+  }
+
   const now = new Date().toISOString();
+  const isActive = params.isActive ?? true;
   const record: CounselorAccountRecord = {
     id: crypto.randomUUID(),
-    email: params.email.trim().toLowerCase(),
+    email: cleanEmail,
     passwordHash: params.passwordHash,
     fullName: params.fullName.trim(),
-    displayTitle: params.displayTitle.trim(),
-    specialization: params.specialization.trim(),
+    displayTitle: params.displayTitle.trim() || 'University Counselor',
+    specialization: params.specialization.trim() || 'Student Wellness & Academic Support',
     role: params.role,
     officeLocation:
       params.officeLocation?.trim() ||
-      'Deanship of Student Affairs — Building 10 (Pending Official Room Confirmation)',
+      'Deanship of Student Affairs — Building 10 (Counseling Unit)',
     languages: ['ar', 'en'],
-    isActive: true,
+    isActive,
     createdAt: now,
   };
 
   const sb = getSupabaseServerClient();
   if (sb) {
-    const { error } = await sb.from('counselors').insert({
-      id: record.id,
-      email: record.email,
-      password_hash: record.passwordHash,
-      full_name: record.fullName,
-      display_title: record.displayTitle,
-      specialization: record.specialization,
-      role: record.role,
-      office_location: record.officeLocation,
-      languages: record.languages,
-      is_active: true,
-    });
-    if (!error) {
-      const { passwordHash: _omit, ...pub } = record;
-      void _omit;
-      return pub;
+    const { data, error } = await sb
+      .from('counselors')
+      .insert({
+        id: record.id,
+        email: record.email,
+        password_hash: record.passwordHash,
+        full_name: record.fullName,
+        display_title: record.displayTitle,
+        specialization: record.specialization,
+        role: record.role,
+        office_location: record.officeLocation,
+        languages: record.languages,
+        is_active: record.isActive,
+      })
+      .select(
+        'id, email, full_name, display_title, specialization, role, office_location, languages, is_active, created_at'
+      );
+
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          ok: false,
+          status: 409,
+          error: 'A counselor account with this email already exists.',
+        };
+      }
+      return {
+        ok: false,
+        status: 500,
+        error: 'Could not save counselor account to database.',
+      };
     }
+
+    if (data && data.length > 0) {
+      return {
+        ok: true,
+        counselor: mapCounselorPublicRow(data[0] as Record<string, unknown>),
+      };
+    }
+
+    const { passwordHash: _omit, ...pub } = record;
+    void _omit;
+    return { ok: true, counselor: pub };
   }
 
   getMemoryStore().counselors.set(record.id, record);
   const { passwordHash: _omit, ...pub } = record;
   void _omit;
-  return pub;
+  return { ok: true, counselor: pub };
+}
+
+export async function updateCounselorAccount(
+  id: string,
+  updates: {
+    email?: string;
+    fullName?: string;
+    displayTitle?: string;
+    specialization?: string;
+    role?: 'counselor' | 'supervisor';
+    officeLocation?: string;
+    isActive?: boolean;
+    passwordHash?: string;
+  }
+): Promise<
+  | { ok: true; counselor: CounselorPublicProfile }
+  | { ok: false; status: number; error: string }
+> {
+  const existing = await findCounselorById(id);
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Counselor account not found.' };
+  }
+
+  const nextEmail =
+    typeof updates.email === 'string' ? updates.email.trim().toLowerCase() : undefined;
+  if (nextEmail && nextEmail !== existing.email.toLowerCase()) {
+    const conflict = await findCounselorByEmail(nextEmail);
+    if (conflict && conflict.id !== id) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'Another counselor account already uses this email address.',
+      };
+    }
+  }
+
+  const sb = getSupabaseServerClient();
+  if (sb) {
+    const patch: Record<string, unknown> = {};
+    if (nextEmail) patch.email = nextEmail;
+    if (typeof updates.fullName === 'string') patch.full_name = updates.fullName.trim();
+    if (typeof updates.displayTitle === 'string') patch.display_title = updates.displayTitle.trim();
+    if (typeof updates.specialization === 'string')
+      patch.specialization = updates.specialization.trim();
+    if (updates.role === 'counselor' || updates.role === 'supervisor') patch.role = updates.role;
+    if (typeof updates.officeLocation === 'string')
+      patch.office_location = updates.officeLocation.trim();
+    if (typeof updates.isActive === 'boolean') patch.is_active = updates.isActive;
+    if (typeof updates.passwordHash === 'string' && updates.passwordHash.length > 0) {
+      patch.password_hash = updates.passwordHash;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      const { passwordHash: _omit, ...pub } = existing;
+      void _omit;
+      return { ok: true, counselor: pub };
+    }
+
+    // Never chain .limit(1) after .update().select() (PostgREST v12 PGRST109)
+    const { data, error } = await sb
+      .from('counselors')
+      .update(patch)
+      .eq('id', id)
+      .select(
+        'id, email, full_name, display_title, specialization, role, office_location, languages, is_active, created_at'
+      );
+
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          ok: false,
+          status: 409,
+          error: 'Another counselor account already uses this email address.',
+        };
+      }
+      return {
+        ok: false,
+        status: 500,
+        error: 'Failed to update counselor account.',
+      };
+    }
+
+    if (!data || data.length === 0) {
+      return { ok: false, status: 404, error: 'Counselor account not found.' };
+    }
+
+    return {
+      ok: true,
+      counselor: mapCounselorPublicRow(data[0] as Record<string, unknown>),
+    };
+  }
+
+  const nextRecord: CounselorAccountRecord = {
+    ...existing,
+    email: nextEmail ?? existing.email,
+    fullName: typeof updates.fullName === 'string' ? updates.fullName.trim() : existing.fullName,
+    displayTitle:
+      typeof updates.displayTitle === 'string'
+        ? updates.displayTitle.trim()
+        : existing.displayTitle,
+    specialization:
+      typeof updates.specialization === 'string'
+        ? updates.specialization.trim()
+        : existing.specialization,
+    role: updates.role ?? existing.role,
+    officeLocation:
+      typeof updates.officeLocation === 'string'
+        ? updates.officeLocation.trim()
+        : existing.officeLocation,
+    isActive: typeof updates.isActive === 'boolean' ? updates.isActive : existing.isActive,
+    passwordHash:
+      typeof updates.passwordHash === 'string' && updates.passwordHash.length > 0
+        ? updates.passwordHash
+        : existing.passwordHash,
+  };
+
+  getMemoryStore().counselors.set(id, nextRecord);
+  const { passwordHash: _omit, ...pub } = nextRecord;
+  void _omit;
+  return { ok: true, counselor: pub };
+}
+
+export async function deleteCounselorAccount(
+  id: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const existing = await findCounselorById(id);
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Counselor account not found.' };
+  }
+
+  const sb = getSupabaseServerClient();
+  if (sb) {
+    const { error } = await sb.from('counselors').delete().eq('id', id);
+    if (error) {
+      if (error.code === '23503') {
+        return {
+          ok: false,
+          status: 409,
+          error:
+            'This counselor has linked appointments or care records. Deactivate the account instead of deleting it to preserve care history.',
+        };
+      }
+      return {
+        ok: false,
+        status: 500,
+        error: 'Could not delete counselor account.',
+      };
+    }
+    return { ok: true };
+  }
+
+  getMemoryStore().counselors.delete(id);
+  return { ok: true };
 }
 
 export async function listActiveCounselorsPublic(): Promise<CounselorPublicProfile[]> {
@@ -1309,18 +1559,7 @@ export async function listActiveCounselorsPublic(): Promise<CounselorPublicProfi
       .eq('is_active', true)
       .order('created_at', { ascending: true });
     if (!error && data) {
-      return data.map((r) => ({
-        id: r.id,
-        email: r.email,
-        fullName: r.full_name,
-        displayTitle: r.display_title,
-        specialization: r.specialization,
-        role: r.role === 'supervisor' ? 'supervisor' : 'counselor',
-        officeLocation: r.office_location,
-        languages: Array.isArray(r.languages) ? r.languages : ['ar', 'en'],
-        isActive: Boolean(r.is_active),
-        createdAt: r.created_at,
-      }));
+      return data.map((r) => mapCounselorPublicRow(r as Record<string, unknown>));
     }
   }
 

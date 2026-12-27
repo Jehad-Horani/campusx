@@ -16,6 +16,7 @@ import {
   CourseRecommendationGroup,
   NotificationPreferences,
 } from '@/types/campusx';
+import type { CounselorPublicProfile } from '@/lib/mental-health/types';
 import {
   INITIAL_STUDENT,
   INITIAL_STUDENTS_DIRECTORY,
@@ -107,6 +108,31 @@ interface StoreContextType {
     department: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   deleteAdminAccount: (id: string) => Promise<void>;
+  counselorAccounts: CounselorPublicProfile[];
+  refreshCounselorAccounts: () => Promise<void>;
+  createCounselorAccountAdmin: (data: {
+    email: string;
+    password: string;
+    fullName: string;
+    displayTitle: string;
+    specialization: string;
+    role: 'counselor' | 'supervisor';
+    officeLocation?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  updateCounselorAccountAdmin: (
+    counselorId: string,
+    updates: {
+      email?: string;
+      fullName?: string;
+      displayTitle?: string;
+      specialization?: string;
+      role?: 'counselor' | 'supervisor';
+      officeLocation?: string;
+      isActive?: boolean;
+      newPassword?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteCounselorAccountAdmin: (counselorId: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Courses & Schedule (with auto-purge of expired quizzes/assignments)
   courses: Course[];
@@ -208,6 +234,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [adminAuthToken, setAdminAuthToken] = useState<string | null>(null);
   const [currentAdmin, setCurrentAdmin] = useState<Administrator | null>(null);
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>(INITIAL_ADMIN_ACCOUNTS);
+  const [counselorAccounts, setCounselorAccounts] = useState<CounselorPublicProfile[]>([]);
 
   // Academic Data (isolated per student; never leak demo courses to other accounts)
   const [courses, setCourses] = useState<Course[]>([]);
@@ -1204,10 +1231,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCurrentAdmin(data.admin as Administrator);
       setIsAdminAuthenticated(true);
 
-      // Hydrate latest admin list through RBAC-protected endpoint
+      // Hydrate latest admin & counselor lists through RBAC-protected endpoint
       try {
         const listRes = await fetch('/api/admin/manage', {
           headers: { Authorization: `Bearer ${data.token}` },
+          cache: 'no-store',
         });
         if (listRes.ok) {
           const listData = await listRes.json();
@@ -1222,6 +1250,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 createdAt: String(a.createdAt || ''),
               }))
             );
+          }
+          if (Array.isArray(listData.counselors)) {
+            setCounselorAccounts(listData.counselors as CounselorPublicProfile[]);
           }
         }
       } catch {
@@ -1238,6 +1269,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setIsAdminAuthenticated(false);
     setAdminAuthToken(null);
     setCurrentAdmin(null);
+    setCounselorAccounts([]);
   };
 
   const adminUpdateStudent = async (studentId: string, updates: Partial<Student>) => {
@@ -1313,6 +1345,87 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     setAdminAccounts((prev) => prev.filter((a) => a.id !== id));
     showToast('Admin account removed.');
+  };
+
+  const refreshCounselorAccounts = async () => {
+    if (!adminAuthToken) return;
+    try {
+      const res = await fetch('/api/admin/manage', {
+        headers: { Authorization: `Bearer ${adminAuthToken}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.counselors)) {
+          setCounselorAccounts(data.counselors as CounselorPublicProfile[]);
+        }
+      }
+    } catch {
+      // ignore transient network error
+    }
+  };
+
+  const createCounselorAccountAdmin: StoreContextType['createCounselorAccountAdmin'] = async (
+    data
+  ) => {
+    const res = await callProtectedAdminApi({
+      action: 'create_counselor',
+      email: data.email,
+      password: data.password,
+      fullName: data.fullName,
+      displayTitle: data.displayTitle,
+      specialization: data.specialization,
+      role: data.role,
+      officeLocation: data.officeLocation,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not create counselor account.' };
+    }
+    if (res.counselor) {
+      setCounselorAccounts((prev) => [res.counselor as CounselorPublicProfile, ...prev]);
+    }
+    showToast(`Counselor account created: ${data.fullName.trim()}`);
+    return { ok: true };
+  };
+
+  const updateCounselorAccountAdmin: StoreContextType['updateCounselorAccountAdmin'] = async (
+    counselorId,
+    updates
+  ) => {
+    const res = await callProtectedAdminApi({
+      action: 'update_counselor',
+      counselorId,
+      updates,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not update counselor account.' };
+    }
+    if (res.counselor) {
+      const updated = res.counselor as CounselorPublicProfile;
+      setCounselorAccounts((prev) => prev.map((c) => (c.id === counselorId ? updated : c)));
+    }
+    showToast(
+      updates.newPassword
+        ? 'Counselor account and password updated.'
+        : 'Counselor account updated successfully.'
+    );
+    return { ok: true };
+  };
+
+  const deleteCounselorAccountAdmin: StoreContextType['deleteCounselorAccountAdmin'] = async (
+    counselorId
+  ) => {
+    const res = await callProtectedAdminApi({
+      action: 'delete_counselor',
+      counselorId,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not delete counselor account.');
+      return { ok: false, error: res.error || 'Could not delete counselor account.' };
+    }
+    setCounselorAccounts((prev) => prev.filter((c) => c.id !== counselorId));
+    showToast('Counselor account deleted.');
+    return { ok: true };
   };
 
   // --- COURSES & SCHEDULE ---
@@ -1999,6 +2112,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         adminAccounts,
         createAdminAccount,
         deleteAdminAccount,
+        counselorAccounts,
+        refreshCounselorAccounts,
+        createCounselorAccountAdmin,
+        updateCounselorAccountAdmin,
+        deleteCounselorAccountAdmin,
         courses,
         addCourse,
         updateCourse,

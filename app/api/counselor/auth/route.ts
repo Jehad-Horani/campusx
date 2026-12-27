@@ -1,34 +1,30 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { counselorAuthSchema } from '@/lib/mental-health/validation/schemas';
 import {
-  hashCounselorPassword,
   issueSignedToken,
   verifyCounselorPassword,
 } from '@/lib/mental-health/security/auth';
 import { checkRateLimit } from '@/lib/mental-health/security/rate-limit';
 import {
-  countCounselors,
-  createCounselorAccount,
   findCounselorByEmail,
   getStorageMode,
   recordAuditLog,
 } from '@/lib/mental-health/db/repository';
 
-function getConfiguredSetupCode(): string | null {
-  const code = process.env.COUNSELOR_SETUP_CODE?.trim();
-  if (!code || code.includes('REPLACE_WITH_')) return null;
-  return code;
-}
+export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
 
 export async function GET() {
-  const total = await countCounselors();
-  const setupCodeRequired = Boolean(getConfiguredSetupCode());
-  return NextResponse.json({
-    needsFirstRunSetup: total === 0,
-    setupCodeRequired,
-    storageMode: getStorageMode(),
-  });
+  return NextResponse.json(
+    {
+      loginOnly: true,
+      storageMode: getStorageMode(),
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -36,94 +32,72 @@ export async function POST(req: NextRequest) {
   const rl = checkRateLimit(`counselor_auth:${ip}`, 15, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: 'Too many login attempts. Please wait a minute and try again.' },
-      { status: 429 }
+      {
+        error: 'Too many sign-in attempts. Please wait a minute and try again.',
+        errorAr: 'محاولات تسجيل دخول كثيرة. يرجى الانتظار دقيقة ثم المحاولة مجدداً.',
+      },
+      { status: 429, headers: NO_STORE_HEADERS }
     );
   }
 
   try {
     const body = await req.json();
+
+    // Counselor self-registration is strictly disabled; accounts are managed exclusively in /admin.
+    if (body && typeof body.mode === 'string' && body.mode !== 'login') {
+      return NextResponse.json(
+        {
+          error:
+            'Counselor self-registration is disabled. Accounts are created and managed by CampusX Administration.',
+          errorAr:
+            'تم تعطيل إنشاء الحسابات من بوابة المرشدين. يتم إنشاء وإدارة حسابات المرشدين من لوحة الإدارة فقط.',
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const parsed = counselorAuthSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Please enter valid counselor credentials (password min 8–10 characters).' },
-        { status: 400 }
+        {
+          error: 'Please enter a valid counselor email and password.',
+          errorAr: 'يرجى إدخال بريد إلكتروني وكلمة مرور صحيحة.',
+        },
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
-    if (parsed.data.mode === 'register_first') {
-      const existingCount = await countCounselors();
-      if (existingCount > 0) {
-        return NextResponse.json(
-          { error: 'Counselor portal is already initialized. Please sign in instead.' },
-          { status: 403 }
-        );
-      }
-
-      const requiredCode = getConfiguredSetupCode();
-      if (requiredCode) {
-        const provided = parsed.data.setupCode || '';
-        const a = Buffer.from(provided, 'utf8');
-        const b = Buffer.from(requiredCode, 'utf8');
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          return NextResponse.json(
-            { error: 'Invalid university counselor setup code.' },
-            { status: 403 }
-          );
-        }
-      }
-
-      const passwordHash = hashCounselorPassword(parsed.data.password);
-      const created = await createCounselorAccount({
-        email: parsed.data.email,
-        passwordHash,
-        fullName: parsed.data.fullName,
-        displayTitle: parsed.data.displayTitle,
-        specialization: parsed.data.specialization,
-        role: 'supervisor',
-        officeLocation: parsed.data.officeLocation,
-      });
-
-      const issued = issueSignedToken({
-        role: created.role,
-        counselorId: created.id,
-        email: created.email,
-        fullName: created.fullName,
-      });
-
-      await recordAuditLog({
-        actorRole: created.role,
-        actorId: created.id,
-        action: 'counselor_first_run_registered',
-        resourceType: 'counselors',
-        resourceId: created.id,
-      });
-
+    const account = await findCounselorByEmail(parsed.data.email);
+    if (!account) {
       return NextResponse.json(
         {
-          token: issued.token,
-          expiresAt: issued.expiresAt,
-          counselor: created,
-          storageMode: getStorageMode(),
+          error: 'Invalid counselor email or password.',
+          errorAr: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
         },
-        { status: 201 }
-      );
-    }
-
-    // Standard counselor login
-    const account = await findCounselorByEmail(parsed.data.email);
-    if (!account || !account.isActive) {
-      return NextResponse.json(
-        { error: 'Invalid counselor email or password.' },
-        { status: 401 }
+        { status: 401, headers: NO_STORE_HEADERS }
       );
     }
 
     const ok = verifyCounselorPassword(parsed.data.password, account.passwordHash);
     if (!ok) {
       return NextResponse.json(
-        { error: 'Invalid counselor email or password.' },
-        { status: 401 }
+        {
+          error: 'Invalid counselor email or password.',
+          errorAr: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+        },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (!account.isActive) {
+      return NextResponse.json(
+        {
+          error:
+            'This counselor account is currently deactivated. Please contact CampusX Administration.',
+          errorAr:
+            'هذا الحساب معطّل حالياً. يرجى التواصل مع إدارة CampusX لإعادة تفعيله.',
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -144,16 +118,22 @@ export async function POST(req: NextRequest) {
     const { passwordHash: _omit, ...publicCounselor } = account;
     void _omit;
 
-    return NextResponse.json({
-      token: issued.token,
-      expiresAt: issued.expiresAt,
-      counselor: publicCounselor,
-      storageMode: getStorageMode(),
-    });
+    return NextResponse.json(
+      {
+        token: issued.token,
+        expiresAt: issued.expiresAt,
+        counselor: publicCounselor,
+        storageMode: getStorageMode(),
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch {
     return NextResponse.json(
-      { error: 'Counselor authentication failed.' },
-      { status: 500 }
+      {
+        error: 'Counselor sign-in failed. Please try again.',
+        errorAr: 'تعذر تسجيل الدخول حالياً. يرجى المحاولة مجدداً.',
+      },
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

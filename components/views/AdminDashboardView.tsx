@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { Student, CommunityEvent, Announcement, CampusIncident, IncidentStatus } from '@/types/campusx';
+import type { CounselorPublicProfile } from '@/lib/mental-health/types';
 import { ASU_BUILDINGS } from '@/lib/asu-campus';
 import {
   ShieldCheck,
@@ -25,6 +26,13 @@ import {
   ArrowLeft,
   Database,
   AlertCircle,
+  HeartHandshake,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  UserCheck,
+  UserX,
+  KeyRound,
 } from 'lucide-react';
 
 export function AdminDashboardView() {
@@ -39,6 +47,11 @@ export function AdminDashboardView() {
     adminAccounts,
     createAdminAccount,
     deleteAdminAccount,
+    counselorAccounts,
+    refreshCounselorAccounts,
+    createCounselorAccountAdmin,
+    updateCounselorAccountAdmin,
+    deleteCounselorAccountAdmin,
     events,
     approveEvent,
     rejectEvent,
@@ -59,7 +72,9 @@ export function AdminDashboardView() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // Admin Tabs
-  const [activeTab, setActiveTab] = useState<'users' | 'admins' | 'events' | 'reports' | 'announcements'>('users');
+  const [activeTab, setActiveTab] = useState<
+    'users' | 'counselors' | 'admins' | 'events' | 'reports' | 'announcements'
+  >('users');
 
   // Users Search & Edit Modal
   const [userSearch, setUserSearch] = useState('');
@@ -73,6 +88,34 @@ export function AdminDashboardView() {
   const [editYear, setEditYear] = useState(1);
   const [editStatus, setEditStatus] = useState<'active' | 'suspended'>('active');
   const [isSavingStudent, setIsSavingStudent] = useState(false);
+
+  // Counselors Management State
+  const [counselorSearch, setCounselorSearch] = useState('');
+  const [newCnsFullName, setNewCnsFullName] = useState('');
+  const [newCnsEmail, setNewCnsEmail] = useState('');
+  const [newCnsPassword, setNewCnsPassword] = useState('');
+  const [showNewCnsPassword, setShowNewCnsPassword] = useState(false);
+  const [newCnsRole, setNewCnsRole] = useState<'counselor' | 'supervisor'>('counselor');
+  const [newCnsTitle, setNewCnsTitle] = useState('University Counselor');
+  const [newCnsSpec, setNewCnsSpec] = useState('Student Wellness & Academic Support');
+  const [newCnsOffice, setNewCnsOffice] = useState('Building 10 — Deanship of Student Affairs');
+  const [counselorCreateError, setCounselorCreateError] = useState<string | null>(null);
+  const [isCreatingCounselor, setIsCreatingCounselor] = useState(false);
+  const [isRefreshingCounselors, setIsRefreshingCounselors] = useState(false);
+
+  // Edit Counselor Modal State
+  const [editingCounselor, setEditingCounselor] = useState<CounselorPublicProfile | null>(null);
+  const [editCnsFullName, setEditCnsFullName] = useState('');
+  const [editCnsEmail, setEditCnsEmail] = useState('');
+  const [editCnsRole, setEditCnsRole] = useState<'counselor' | 'supervisor'>('counselor');
+  const [editCnsTitle, setEditCnsTitle] = useState('');
+  const [editCnsSpec, setEditCnsSpec] = useState('');
+  const [editCnsOffice, setEditCnsOffice] = useState('');
+  const [editCnsActive, setEditCnsActive] = useState(true);
+  const [editCnsNewPassword, setEditCnsNewPassword] = useState('');
+  const [showEditCnsPassword, setShowEditCnsPassword] = useState(false);
+  const [counselorEditError, setCounselorEditError] = useState<string | null>(null);
+  const [isSavingCounselor, setIsSavingCounselor] = useState(false);
 
   // Create New Admin Form
   const [newAdmUsername, setNewAdmUsername] = useState('');
@@ -171,6 +214,88 @@ export function AdminDashboardView() {
       }
     } finally {
       setIsCreatingAdmin(false);
+    }
+  };
+
+  const handleCreateCounselor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isCreatingCounselor) return;
+    setCounselorCreateError(null);
+    setIsCreatingCounselor(true);
+    try {
+      const res = await createCounselorAccountAdmin({
+        fullName: newCnsFullName.trim(),
+        email: newCnsEmail.trim(),
+        password: newCnsPassword,
+        role: newCnsRole,
+        displayTitle: newCnsTitle.trim() || 'University Counselor',
+        specialization: newCnsSpec.trim() || 'Student Wellness & Academic Support',
+        officeLocation: newCnsOffice.trim() || 'Building 10 — Deanship of Student Affairs',
+      });
+      if (!res.ok) {
+        setCounselorCreateError(res.error || 'Could not create counselor account.');
+      } else {
+        setNewCnsFullName('');
+        setNewCnsEmail('');
+        setNewCnsPassword('');
+        setShowNewCnsPassword(false);
+        setNewCnsRole('counselor');
+        setNewCnsTitle('University Counselor');
+        setNewCnsSpec('Student Wellness & Academic Support');
+        setNewCnsOffice('Building 10 — Deanship of Student Affairs');
+      }
+    } finally {
+      setIsCreatingCounselor(false);
+    }
+  };
+
+  const openEditCounselor = (c: CounselorPublicProfile) => {
+    setEditingCounselor(c);
+    setEditCnsFullName(c.fullName);
+    setEditCnsEmail(c.email);
+    setEditCnsRole(c.role);
+    setEditCnsTitle(c.displayTitle);
+    setEditCnsSpec(c.specialization);
+    setEditCnsOffice(c.officeLocation);
+    setEditCnsActive(c.isActive);
+    setEditCnsNewPassword('');
+    setShowEditCnsPassword(false);
+    setCounselorEditError(null);
+  };
+
+  const handleSaveCounselor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCounselor || isSavingCounselor) return;
+    setCounselorEditError(null);
+    setIsSavingCounselor(true);
+    try {
+      const res = await updateCounselorAccountAdmin(editingCounselor.id, {
+        fullName: editCnsFullName.trim(),
+        email: editCnsEmail.trim(),
+        role: editCnsRole,
+        displayTitle: editCnsTitle.trim(),
+        specialization: editCnsSpec.trim(),
+        officeLocation: editCnsOffice.trim(),
+        isActive: editCnsActive,
+        newPassword: editCnsNewPassword.trim() || undefined,
+      });
+      if (!res.ok) {
+        setCounselorEditError(res.error || 'Could not update counselor account.');
+      } else {
+        setEditingCounselor(null);
+      }
+    } finally {
+      setIsSavingCounselor(false);
+    }
+  };
+
+  const handleRefreshCounselors = async () => {
+    if (isRefreshingCounselors) return;
+    setIsRefreshingCounselors(true);
+    try {
+      await refreshCounselorAccounts();
+    } finally {
+      setIsRefreshingCounselors(false);
     }
   };
 
@@ -298,6 +423,18 @@ export function AdminDashboardView() {
       s.major.toLowerCase().includes(userSearch.toLowerCase())
   );
 
+  const filteredCounselors = counselorAccounts.filter((c) => {
+    const q = counselorSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.fullName.toLowerCase().includes(q) ||
+      c.email.toLowerCase().includes(q) ||
+      c.displayTitle.toLowerCase().includes(q) ||
+      c.specialization.toLowerCase().includes(q) ||
+      c.officeLocation.toLowerCase().includes(q)
+    );
+  });
+
   const pendingEvents = events.filter((e) => e.status === 'pending');
 
   return (
@@ -339,6 +476,13 @@ export function AdminDashboardView() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
+              href="/counselor"
+              className="h-10 px-4 rounded-xl bg-[#EEF3F9] hover:bg-[#E2ECF7] border border-[#DCE4EF] text-xs font-semibold text-[#0F172A] flex items-center gap-1.5 transition-colors"
+            >
+              <HeartHandshake className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>Counselor Portal</span>
+            </Link>
+            <Link
               href="/"
               className="h-10 px-4 rounded-xl bg-[#F7F9FC] hover:bg-[#EEF3F9] border border-[#DCE4EF] text-xs font-semibold text-[#0F172A] flex items-center transition-colors"
             >
@@ -356,11 +500,17 @@ export function AdminDashboardView() {
         </header>
 
         {/* Stats Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
           <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0]">
             <div className="text-xs text-[#64748B] font-semibold">Registered Students</div>
             <div className="text-2xl sm:text-3xl font-extrabold text-[#0F172A] font-mono mt-1 tabular-nums">
               {studentsDirectory.length}
+            </div>
+          </div>
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0]">
+            <div className="text-xs text-[#64748B] font-semibold">Counselors</div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-[#0284C7] font-mono mt-1 tabular-nums">
+              {counselorAccounts.length}
             </div>
           </div>
           <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0]">
@@ -375,7 +525,7 @@ export function AdminDashboardView() {
               {pendingEvents.length}
             </div>
           </div>
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0]">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0] col-span-2 md:col-span-1">
             <div className="text-xs text-[#64748B] font-semibold">Problem Reports</div>
             <div className="text-2xl sm:text-3xl font-extrabold text-[#0F172A] font-mono mt-1 tabular-nums">
               {campusIncidents.length}
@@ -387,6 +537,11 @@ export function AdminDashboardView() {
         <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-[#E2E8F0]">
           {[
             { id: 'users', label: `Students (${studentsDirectory.length})`, icon: Users },
+            {
+              id: 'counselors',
+              label: `Counselors (${counselorAccounts.length})`,
+              icon: HeartHandshake,
+            },
             { id: 'admins', label: `Admins (${adminAccounts.length})`, icon: ShieldCheck },
             { id: 'events', label: `Events (${pendingEvents.length})`, icon: Calendar },
             { id: 'reports', label: `Reports (${campusIncidents.length})`, icon: Camera },
@@ -620,6 +775,295 @@ export function AdminDashboardView() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB: COUNSELORS MANAGEMENT */}
+        {activeTab === 'counselors' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Create Counselor Account Card */}
+            <div className="lg:col-span-5 p-6 rounded-2xl bg-white border border-[#E2E8F0] space-y-4 text-xs self-start">
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                  <HeartHandshake className="w-4 h-4 text-[#0284C7]" />
+                  <span>Create Counselor Account</span>
+                </h2>
+                <p className="text-[11px] text-[#64748B] leading-relaxed">
+                  Counselors sign in at <span className="font-mono text-[#0F172A]">/counselor</span>{' '}
+                  using the credentials created here. Self-registration is disabled on the counselor portal.
+                </p>
+              </div>
+
+              {counselorCreateError && (
+                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] font-medium flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{counselorCreateError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateCounselor} className="space-y-3.5">
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={newCnsFullName}
+                    onChange={(e) => setNewCnsFullName(e.target.value)}
+                    placeholder="Dr. Lina Al-Masri"
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={newCnsEmail}
+                    onChange={(e) => setNewCnsEmail(e.target.value)}
+                    placeholder="counselor@asu.edu.jo"
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">
+                    Password *{' '}
+                    <span className="font-normal text-[#64748B]">
+                      (8+ chars, upper, lower, number)
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showNewCnsPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={newCnsPassword}
+                      onChange={(e) => setNewCnsPassword(e.target.value)}
+                      placeholder="Strong password"
+                      className="w-full h-10 pl-3 pr-10 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewCnsPassword((prev) => !prev)}
+                      aria-label={showNewCnsPassword ? 'Hide password' : 'Show password'}
+                      className="w-10 h-10 flex items-center justify-center absolute right-0 top-0 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                    >
+                      {showNewCnsPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-semibold text-[#0F172A] block mb-1">Role</label>
+                    <select
+                      value={newCnsRole}
+                      onChange={(e) =>
+                        setNewCnsRole(e.target.value as 'counselor' | 'supervisor')
+                      }
+                      className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                    >
+                      <option value="counselor">Counselor</option>
+                      <option value="supervisor">Supervisor</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-semibold text-[#0F172A] block mb-1">Display Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={newCnsTitle}
+                      onChange={(e) => setNewCnsTitle(e.target.value)}
+                      placeholder="University Counselor"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Specialization</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCnsSpec}
+                    onChange={(e) => setNewCnsSpec(e.target.value)}
+                    placeholder="Student Wellness & Academic Support"
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Office Location</label>
+                  <input
+                    type="text"
+                    value={newCnsOffice}
+                    onChange={(e) => setNewCnsOffice(e.target.value)}
+                    placeholder="Building 10 — Deanship of Student Affairs"
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isCreatingCounselor}
+                  className="w-full h-11 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                >
+                  {isCreatingCounselor ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Creating Counselor...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4" />
+                      <span>Create Counselor Account</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            </div>
+
+            {/* Counselors Directory */}
+            <div className="lg:col-span-7 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h2 className="text-base font-bold text-[#0F172A]">
+                  Counselor Accounts ({filteredCounselors.length})
+                </h2>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="relative flex-1 sm:w-64">
+                    <Search className="w-4 h-4 text-[#64748B] absolute top-3 left-3.5" />
+                    <input
+                      type="text"
+                      value={counselorSearch}
+                      onChange={(e) => setCounselorSearch(e.target.value)}
+                      placeholder="Search name, email, office..."
+                      className="w-full h-10 pl-10 pr-3 rounded-xl bg-white border border-[#DCE4EF] text-xs text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRefreshCounselors}
+                    disabled={isRefreshingCounselors}
+                    aria-label="Refresh counselor list"
+                    className="h-10 w-10 rounded-xl bg-white hover:bg-[#EEF3F9] border border-[#DCE4EF] text-[#475569] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 ${isRefreshingCounselors ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {filteredCounselors.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-white border border-[#E2E8F0] text-center text-xs text-[#64748B]">
+                  {counselorAccounts.length === 0
+                    ? 'No counselor accounts created yet. Create the first counselor account using the form.'
+                    : 'No counselors match your search.'}
+                </div>
+              ) : (
+                filteredCounselors.map((c) => {
+                  const toggleKey = `tog_cns_${c.id}`;
+                  const delKey = `del_cns_${c.id}`;
+                  const isToggling = busyActionId === toggleKey;
+                  const isDeleting = busyActionId === delKey;
+                  return (
+                    <div
+                      key={c.id}
+                      className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-start justify-between gap-4 text-xs"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-[#0F172A] break-words">
+                            {c.fullName}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-[#EEF3F9] text-[#0F172A] border border-[#DCE4EF]">
+                            {c.role === 'supervisor' ? 'Supervisor' : 'Counselor'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${
+                              c.isActive
+                                ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                                : 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]'
+                            }`}
+                          >
+                            {c.isActive ? 'Active' : 'Disabled'}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-[#0284C7] break-all">
+                          {c.email}
+                        </div>
+                        <div className="text-[#475569] leading-relaxed">
+                          <span className="font-semibold text-[#0F172A]">{c.displayTitle}</span>
+                          {' · '}
+                          <span>{c.specialization}</span>
+                        </div>
+                        <div className="text-[11px] text-[#64748B] break-words">
+                          {c.officeLocation}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditCounselor(c)}
+                          disabled={Boolean(busyActionId)}
+                          className="h-9 px-3 rounded-xl bg-[#F7F9FC] hover:bg-[#EEF3F9] border border-[#DCE4EF] text-[#0F172A] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Edit2 className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runRowAction(toggleKey, async () => {
+                              await updateCounselorAccountAdmin(c.id, { isActive: !c.isActive });
+                            })
+                          }
+                          disabled={Boolean(busyActionId)}
+                          className={`h-9 px-3 rounded-xl border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                            c.isActive
+                              ? 'bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
+                              : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#047857] border-[#A7F3D0]'
+                          }`}
+                        >
+                          {isToggling ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : c.isActive ? (
+                            <UserX className="w-3.5 h-3.5" />
+                          ) : (
+                            <UserCheck className="w-3.5 h-3.5" />
+                          )}
+                          <span>{c.isActive ? 'Disable' : 'Activate'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runRowAction(delKey, async () => {
+                              await deleteCounselorAccountAdmin(c.id);
+                            })
+                          }
+                          disabled={Boolean(busyActionId)}
+                          className="h-9 px-3 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#BE123C] border border-[#FECDD3] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isDeleting ? 'Removing...' : 'Delete'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -1042,6 +1486,177 @@ export function AdminDashboardView() {
                     </>
                   ) : (
                     <span>Save Student</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT COUNSELOR MODAL */}
+      {editingCounselor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1628]/45 backdrop-blur-xs">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2E8F0] p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+              <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                <HeartHandshake className="w-4 h-4 text-[#0284C7]" />
+                <span>Edit Counselor Account</span>
+              </h3>
+              <button
+                type="button"
+                disabled={isSavingCounselor}
+                onClick={() => setEditingCounselor(null)}
+                className="p-2 rounded-lg hover:bg-[#E6EEF8] text-[#64748B] cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {counselorEditError && (
+              <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs font-medium flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{counselorEditError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCounselor} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={editCnsFullName}
+                    onChange={(e) => setEditCnsFullName(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={editCnsEmail}
+                    onChange={(e) => setEditCnsEmail(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Role</label>
+                  <select
+                    value={editCnsRole}
+                    onChange={(e) =>
+                      setEditCnsRole(e.target.value as 'counselor' | 'supervisor')
+                    }
+                    className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  >
+                    <option value="counselor">Counselor</option>
+                    <option value="supervisor">Supervisor</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Account Status</label>
+                  <select
+                    value={editCnsActive ? 'active' : 'disabled'}
+                    onChange={(e) => setEditCnsActive(e.target.value === 'active')}
+                    className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  >
+                    <option value="active">Active (Can Sign In)</option>
+                    <option value="disabled">Disabled (Blocked)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Display Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={editCnsTitle}
+                    onChange={(e) => setEditCnsTitle(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#0F172A] block mb-1">Specialization</label>
+                  <input
+                    type="text"
+                    required
+                    value={editCnsSpec}
+                    onChange={(e) => setEditCnsSpec(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#0F172A] block mb-1">Office Location</label>
+                <input
+                  type="text"
+                  value={editCnsOffice}
+                  onChange={(e) => setEditCnsOffice(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-[#E2E8F0]">
+                <label className="font-semibold text-[#0F172A] flex items-center gap-1.5 mb-1">
+                  <KeyRound className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>Reset Password (Optional)</span>
+                </label>
+                <p className="text-[11px] text-[#64748B] mb-1.5">
+                  Leave blank to keep the current password. New passwords require 8+ chars with uppercase, lowercase, and a number.
+                </p>
+                <div className="relative">
+                  <input
+                    type={showEditCnsPassword ? 'text' : 'password'}
+                    value={editCnsNewPassword}
+                    onChange={(e) => setEditCnsNewPassword(e.target.value)}
+                    placeholder="Enter new password (optional)"
+                    className="w-full h-10 pl-3 pr-10 rounded-xl bg-white border border-[#DCE4EF] text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditCnsPassword((prev) => !prev)}
+                    aria-label={showEditCnsPassword ? 'Hide password' : 'Show password'}
+                    className="w-10 h-10 flex items-center justify-center absolute right-0 top-0 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                  >
+                    {showEditCnsPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#E2E8F0] flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingCounselor}
+                  onClick={() => setEditingCounselor(null)}
+                  className="h-10 px-4 rounded-xl bg-[#F7F9FC] hover:bg-[#E6EEF8] border border-[#E2E8F0] text-[#475569] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCounselor}
+                  className="h-10 px-5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isSavingCounselor ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <span>Save Counselor</span>
                   )}
                 </button>
               </div>

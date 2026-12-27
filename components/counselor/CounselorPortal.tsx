@@ -18,6 +18,11 @@ import {
   Languages,
   X,
   AlertCircle,
+  Eye,
+  EyeOff,
+  Mail,
+  Shield,
+  HeartHandshake,
 } from 'lucide-react';
 import {
   AppointmentRecord,
@@ -84,19 +89,12 @@ export function CounselorPortal() {
 
   const [token, setToken] = useState<string | null>(null);
   const [counselor, setCounselor] = useState<CounselorPublicProfile | null>(null);
-  const [storageMode, setStorageMode] = useState<'supabase' | 'local-preview'>('local-preview');
-  const [needsFirstRunSetup, setNeedsFirstRunSetup] = useState(false);
-  const [setupCodeRequired, setSetupCodeRequired] = useState(false);
-  const [authChecking, setAuthChecking] = useState(true);
+  const [storageMode, setStorageMode] = useState<'supabase' | 'local-preview'>('supabase');
 
-  // Auth form fields
+  // Login-only auth form fields
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [displayTitle, setDisplayTitle] = useState('University Counselor');
-  const [specialization, setSpecialization] = useState('Student Wellness & Academic Support');
-  const [officeLocation, setOfficeLocation] = useState('Building 10 — Deanship of Student Affairs');
-  const [setupCode, setSetupCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -161,23 +159,6 @@ export function CounselorPortal() {
     setTimeout(() => setActionError((prev) => (prev === msg ? null : prev)), 5000);
   };
 
-  useEffect(() => {
-    async function checkSetup() {
-      try {
-        const res = await fetch('/api/counselor/auth', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          setNeedsFirstRunSetup(Boolean(data.needsFirstRunSetup));
-          setSetupCodeRequired(Boolean(data.setupCodeRequired));
-          if (data.storageMode) setStorageMode(data.storageMode);
-        }
-      } finally {
-        setAuthChecking(false);
-      }
-    }
-    void checkSetup();
-  }, []);
-
   const refreshDashboard = useCallback(
     async (authToken: string) => {
       setLoadingData(true);
@@ -234,40 +215,32 @@ export function CounselorPortal() {
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authBusy) return;
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const payload = needsFirstRunSetup
-        ? {
-            mode: 'register_first',
-            email,
-            password,
-            fullName,
-            displayTitle,
-            specialization,
-            officeLocation,
-            setupCode: setupCode || undefined,
-          }
-        : {
-            mode: 'login',
-            email,
-            password,
-          };
-
       const res = await fetch('/api/counselor/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          mode: 'login',
+          email: email.trim(),
+          password,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setAuthError(data.error || 'Authentication failed.');
+        const msg =
+          lang === 'ar'
+            ? data.errorAr || data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.'
+            : data.error || 'Invalid counselor email or password.';
+        setAuthError(msg);
         return;
       }
 
       setToken(data.token);
       setCounselor(data.counselor);
-      setNeedsFirstRunSetup(false);
+      if (data.storageMode) setStorageMode(data.storageMode);
       setPassword('');
     } catch {
       setAuthError(lang === 'ar' ? 'خطأ في الشبكة أثناء تسجيل الدخول.' : 'Network error during sign-in.');
@@ -479,206 +452,269 @@ export function CounselorPortal() {
     }
   };
 
-  if (authChecking) {
-    return (
-      <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex items-center justify-center gap-2.5">
-        <Loader2 className="w-5 h-5 animate-spin text-[#0F172A]" />
-        <span className="text-sm font-medium">
-          {lang === 'ar' ? 'جاري تحميل بوابة المرشدين...' : 'Loading Counselor Portal...'}
-        </span>
-      </div>
-    );
-  }
-
-  // ISOLATED COUNSELOR SIGN-IN / FIRST-RUN REGISTRATION
+  // ISOLATED COUNSELOR SIGN-IN ONLY (Accounts are created & managed from /admin)
   if (!token || !counselor) {
     return (
       <div
         dir={isRtl ? 'rtl' : 'ltr'}
-        className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex flex-col justify-between p-4 sm:p-6"
+        className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex flex-col lg:grid lg:grid-cols-12"
       >
-        <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-2">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A] transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{lang === 'ar' ? 'العودة إلى CampusX' : 'Back to CampusX'}</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F7F9FC] hover:bg-[#EEF3F9] text-xs font-semibold text-[#0F172A] border border-[#E2E8F0] cursor-pointer"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
-          </button>
-        </header>
-
-        <main className="w-full max-w-md mx-auto my-8">
-          <div className="rounded-2xl bg-white border border-[#E2E8F0] p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-xl bg-[#0284C7] flex items-center justify-center shrink-0">
-                <Lock className="w-5 h-5 text-white" />
+        {/* Desktop Brand & Privacy Panel */}
+        <aside className="hidden lg:flex lg:col-span-5 bg-[#0D1628] text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden">
+          <div className="space-y-10 relative z-10">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#0284C7] flex items-center justify-center shrink-0">
+                  <HeartHandshake className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold tracking-tight">CampusX</div>
+                  <div className="text-[11px] text-[#94A3B8]">
+                    {lang === 'ar'
+                      ? 'جامعة العلوم التطبيقية الخاصة'
+                      : 'Applied Science Private University'}
+                  </div>
+                </div>
               </div>
-              <div>
-                <h1 className="text-lg sm:text-xl font-extrabold text-[#0F172A]">
-                  {lang === 'ar' ? 'بوابة مرشدي CampusX' : 'CampusX Counselor Portal'}
-                </h1>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  {needsFirstRunSetup
-                    ? lang === 'ar'
-                      ? 'إعداد أول حساب مشرف إرشاد نفسي'
-                      : 'Initialize First Supervisor Counselor Account'
-                    : lang === 'ar'
-                    ? 'دخول معزول ومخصص للمرشدين المعتمدين فقط'
-                    : 'Isolated access for authorized counselors only'}
-                </p>
-              </div>
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#94A3B8] hover:text-white transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{lang === 'ar' ? 'الرئيسية' : 'Home'}</span>
+              </Link>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#EEF3F9] border border-[#E2E8F0] text-[11px] text-[#0F172A] leading-relaxed">
-              {lang === 'ar'
-                ? 'هذه البوابة معزولة تماماً عن حسابات الإدارة العامة والطلاب. لا يظهر فيها أي سجل محادثة خاص بالطلاب — فقط طلبات الدعم الموافق على مشاركتها وتنبيهات السلامة.'
-                : 'Strictly separated from standard CampusX admin and student accounts. Private student chats are never exposed here — only student-consented support requests and safety workflow alerts.'}
+            <div className="space-y-4 pt-6">
+              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#38BDF8]">
+                {lang === 'ar' ? 'بوابة الإرشاد الجامعي' : 'University Counseling Workspace'}
+              </div>
+              <h1 className="text-3xl xl:text-4xl font-extrabold leading-tight tracking-tight">
+                {lang === 'ar'
+                  ? 'مساحة آمنة ومنظّمة لمتابعة دعم الطلبة.'
+                  : 'A calm, secure workspace for student support.'}
+              </h1>
+              <p className="text-sm text-[#CBD5E1] leading-relaxed max-w-md">
+                {lang === 'ar'
+                  ? 'مراجعة طلبات الدعم المعتمدة من الطلبة، جدولة المواعيد الجامعية، ومتابعة تنبيهات السلامة بخصوصية تامة.'
+                  : 'Review student-consented support requests, schedule campus appointments, and respond to safety alerts with strict privacy isolation.'}
+              </p>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-              {needsFirstRunSetup && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                      {lang === 'ar' ? 'الاسم الكامل للمرشد المشرف' : 'Supervisor Full Name'}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder={lang === 'ar' ? 'د. / أ. الاسم الكامل' : 'Full Name'}
-                      className="w-full h-11 rounded-xl bg-white border border-[#DCE4EF] px-3.5 text-sm text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                    />
+            <div className="space-y-4 pt-4 border-t border-white/10">
+              <div className="flex items-start gap-3">
+                <Shield className="w-4 h-4 text-[#38BDF8] shrink-0 mt-1" />
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    {lang === 'ar' ? 'حسابات معتمدة من الإدارة فقط' : 'Admin-Issued Accounts Only'}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                        {lang === 'ar' ? 'المسمى الوظيفي' : 'Title'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={displayTitle}
-                        onChange={(e) => setDisplayTitle(e.target.value)}
-                        className="w-full h-10 rounded-xl bg-white border border-[#DCE4EF] px-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                        {lang === 'ar' ? 'التخصص' : 'Specialization'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={specialization}
-                        onChange={(e) => setSpecialization(e.target.value)}
-                        className="w-full h-10 rounded-xl bg-white border border-[#DCE4EF] px-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                      {lang === 'ar' ? 'موقع المكتب' : 'Office Location'}
-                    </label>
-                    <input
-                      type="text"
-                      value={officeLocation}
-                      onChange={(e) => setOfficeLocation(e.target.value)}
-                      className="w-full h-10 rounded-xl bg-white border border-[#DCE4EF] px-3.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                    />
-                  </div>
-                  {setupCodeRequired && (
-                    <div>
-                      <label className="block text-xs font-semibold text-[#B45309] mb-1">
-                        {lang === 'ar' ? 'رمز إعداد الجامعة (COUNSELOR_SETUP_CODE)' : 'University Setup Code'}
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={setupCode}
-                        onChange={(e) => setSetupCode(e.target.value)}
-                        className="w-full h-11 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 text-sm text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                  {lang === 'ar' ? 'البريد الإلكتروني للمرشد' : 'Counselor Email'}
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="counselor@asu.edu.jo"
-                  className="w-full h-11 rounded-xl bg-white border border-[#DCE4EF] px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0284C7] focus:outline-none"
-                />
+                  <p className="text-xs text-[#94A3B8] leading-relaxed mt-0.5">
+                    {lang === 'ar'
+                      ? 'يتم إنشاء وتعديل حسابات المرشدين حصرياً من لوحة إدارة CampusX لضمان الموثوقية.'
+                      : 'Counselor credentials are created and managed exclusively through the CampusX Admin Console.'}
+                  </p>
+                </div>
               </div>
+              <div className="flex items-start gap-3">
+                <Lock className="w-4 h-4 text-[#38BDF8] shrink-0 mt-1" />
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    {lang === 'ar' ? 'خصوصية كاملة للمحادثات' : 'Strict Conversation Privacy'}
+                  </div>
+                  <p className="text-xs text-[#94A3B8] leading-relaxed mt-0.5">
+                    {lang === 'ar'
+                      ? 'لا تُعرض المحادثات الخاصة للطلاب أبداً — فقط الطلبات التي يختار الطالب مشاركتها وتنبيهات السلامة.'
+                      : 'Private student chats are never exposed — only student-approved support requests and safety workflow alerts.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+          <div className="text-[11px] text-[#64748B] relative z-10">
+            {lang === 'ar'
+              ? 'عمادة شؤون الطلبة · وحدة الإرشاد الجامعي'
+              : 'Deanship of Student Affairs · Counseling Unit'}
+          </div>
+        </aside>
+
+        {/* Right / Main Sign-In Area */}
+        <div className="flex-1 lg:col-span-7 flex flex-col justify-between p-4 sm:p-8 lg:p-12">
+          {/* Top Bar */}
+          <header className="w-full max-w-md mx-auto lg:max-w-xl flex items-center justify-between gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A] transition-colors py-2"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{lang === 'ar' ? 'العودة إلى CampusX' : 'Back to CampusX'}</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white hover:bg-[#EEF3F9] text-xs font-semibold text-[#0F172A] border border-[#DCE4EF] transition-colors cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
+            </button>
+          </header>
+
+          {/* Compact Mobile Header + Sign-In Card */}
+          <main className="w-full max-w-md mx-auto my-6 sm:my-10 space-y-5">
+            {/* Mobile-only compact identity bar */}
+            <div className="lg:hidden rounded-2xl bg-[#0D1628] text-white px-4 py-3.5 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#0284C7] flex items-center justify-center shrink-0">
+                <HeartHandshake className="w-5 h-5 text-white" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold leading-snug">
+                  {lang === 'ar' ? 'بوابة المرشدين · CampusX' : 'CampusX Counselor Portal'}
+                </div>
+                <div className="text-[11px] text-[#94A3B8] leading-snug">
                   {lang === 'ar'
-                    ? `كلمة المرور (${needsFirstRunSetup ? '10 أحرف على الأقل' : '8 أحرف على الأقل'})`
-                    : `Password (min ${needsFirstRunSetup ? '10' : '8'} characters)`}
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={needsFirstRunSetup ? 10 : 8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full h-11 rounded-xl bg-white border border-[#DCE4EF] px-3.5 text-sm text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
-                />
+                    ? 'دخول المرشدين المعتمدين · جامعة العلوم التطبيقية'
+                    : 'Authorized Counselors · ASU'}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white border border-[#E2E8F0] p-5 sm:p-8 shadow-sm space-y-6">
+              <div className="space-y-1.5">
+                <div className="hidden lg:inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#0284C7]">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{lang === 'ar' ? 'تسجيل دخول المرشد' : 'Counselor Sign In'}</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">
+                  {lang === 'ar' ? 'تسجيل الدخول لبوابة المرشدين' : 'Sign In to Counselor Portal'}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
+                  {lang === 'ar'
+                    ? 'أدخل البريد الإلكتروني وكلمة المرور المعتمدين من إدارة الجامعة للمتابعة.'
+                    : 'Enter your university-issued counselor email and password to continue.'}
+                </p>
               </div>
 
               {authError && (
-                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-xs text-[#BE123C] font-medium flex items-start gap-2">
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-xs text-[#BE123C] font-medium flex items-start gap-2.5 leading-relaxed"
+                >
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{authError}</span>
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full h-11 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
-              >
-                {authBusy
-                  ? lang === 'ar'
-                    ? 'جاري التحقق...'
-                    : 'Authenticating...'
-                  : needsFirstRunSetup
-                  ? lang === 'ar'
-                    ? 'إنشاء حساب المرشد المشرف والدخول'
-                    : 'Create Supervisor Account & Sign In'
-                  : lang === 'ar'
-                  ? 'تسجيل الدخول لبوابة المرشدين'
-                  : 'Sign In to Counselor Portal'}
-              </button>
-            </form>
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="counselor-email"
+                    className="block text-xs font-semibold text-[#0F172A] mb-1.5"
+                  >
+                    {lang === 'ar' ? 'البريد الإلكتروني للمرشد' : 'Counselor Email'}
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className={`w-4 h-4 text-[#64748B] absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                        isRtl ? 'right-3.5' : 'left-3.5'
+                      }`}
+                    />
+                    <input
+                      id="counselor-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      dir="ltr"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="counselor@asu.edu.jo"
+                      className={`w-full h-12 sm:h-11 rounded-xl bg-white border border-[#DCE4EF] text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 focus:outline-none transition-colors ${
+                        isRtl ? 'pr-10 pl-3.5 text-left' : 'pl-10 pr-3.5'
+                      }`}
+                    />
+                  </div>
+                </div>
 
-            <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-[11px] text-[#64748B]">
-              <span>{lang === 'ar' ? 'بوابة إرشاد جامعة العلوم التطبيقية' : 'ASU Counseling Operations'}</span>
-              <span>{storageMode === 'supabase' ? 'Supabase' : 'Preview Mode'}</span>
+                <div>
+                  <label
+                    htmlFor="counselor-password"
+                    className="block text-xs font-semibold text-[#0F172A] mb-1.5"
+                  >
+                    {lang === 'ar' ? 'كلمة المرور' : 'Password'}
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className={`w-4 h-4 text-[#64748B] absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                        isRtl ? 'right-3.5' : 'left-3.5'
+                      }`}
+                    />
+                    <input
+                      id="counselor-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="current-password"
+                      dir="ltr"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className={`w-full h-12 sm:h-11 rounded-xl bg-white border border-[#DCE4EF] text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/15 focus:outline-none transition-colors ${
+                        isRtl ? 'pr-10 pl-11 text-left' : 'pl-10 pr-11'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={
+                        showPassword
+                          ? lang === 'ar'
+                            ? 'إخفاء كلمة المرور'
+                            : 'Hide password'
+                          : lang === 'ar'
+                          ? 'إظهار كلمة المرور'
+                          : 'Show password'
+                      }
+                      className={`w-11 h-11 flex items-center justify-center absolute top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer ${
+                        isRtl ? 'left-0' : 'right-0'
+                      }`}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="w-full h-12 sm:h-11 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {authBusy ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{lang === 'ar' ? 'جاري التحقق...' : 'Signing In...'}</span>
+                    </>
+                  ) : (
+                    <span>{lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}</span>
+                  )}
+                </button>
+              </form>
+
+              <div className="pt-4 border-t border-[#E2E8F0] space-y-2 text-[11px] text-[#64748B] leading-relaxed">
+                <p>
+                  {lang === 'ar'
+                    ? 'لا يمكن إنشاء حساب مرشد جديد من هذه الصفحة. لإنشاء حساب أو إعادة تعيين كلمة المرور، يرجى التواصل مع مسؤول النظام في لوحة إدارة CampusX.'
+                    : 'Self-registration is disabled. New counselor accounts and password resets are managed exclusively by CampusX Administration.'}
+                </p>
+              </div>
             </div>
-          </div>
-        </main>
+          </main>
 
-        <footer className="text-center text-[11px] text-[#64748B] py-2">
-          CampusX Mental Health Operations · ASU
-        </footer>
+          <footer className="text-center text-[11px] text-[#64748B] py-2">
+            {lang === 'ar'
+              ? 'CampusX · بوابة الإرشاد الجامعي · جامعة العلوم التطبيقية الخاصة'
+              : 'CampusX Counseling Portal · Applied Science Private University'}
+          </footer>
+        </div>
       </div>
     );
   }

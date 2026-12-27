@@ -15,6 +15,7 @@ import {
 } from '../lib/mental-health/security/auth';
 import {
   assistantModelOutputSchema,
+  counselorAuthSchema,
   supportRequestCreateSchema,
 } from '../lib/mental-health/validation/schemas';
 
@@ -155,5 +156,22 @@ describe('Zod Schema Validation', () => {
       outOfScopeRedirect: false,
     });
     expect(valid.success).toBe(true);
+  });
+
+  test('counselorAuthSchema accepts login and rejects register_first', () => {
+    const validLogin = counselorAuthSchema.safeParse({
+      mode: 'login',
+      email: 'counselor@asu.edu.jo',
+      password: 'CounselorPass2026',
+    });
+    expect(validLogin.success).toBe(true);
+
+    const blockedRegister = counselorAuthSchema.safeParse({
+      mode: 'register_first',
+      email: 'new@asu.edu.jo',
+      password: 'CounselorPass2026',
+      fullName: 'Unauthorized Self Reg',
+    });
+    expect(blockedRegister.success).toBe(false);
   });
 });

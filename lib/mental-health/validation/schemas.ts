@@ -76,23 +76,11 @@ export const supportRequestCreateSchema = z.object({
   consentShareSummary: z.boolean().default(false),
 });
 
-export const counselorAuthSchema = z.discriminatedUnion('mode', [
-  z.object({
-    mode: z.literal('login'),
-    email: z.string().trim().email().max(180),
-    password: z.string().min(8).max(128),
-  }),
-  z.object({
-    mode: z.literal('register_first'),
-    email: z.string().trim().email().max(180),
-    password: z.string().min(10).max(128),
-    fullName: z.string().trim().min(2).max(140),
-    displayTitle: z.string().trim().min(2).max(120).default('University Counselor'),
-    specialization: z.string().trim().min(2).max(180).default('Student Wellness & Academic Support'),
-    officeLocation: z.string().trim().min(2).max(200).optional(),
-    setupCode: z.string().trim().max(128).optional(),
-  }),
-]);
+export const counselorAuthSchema = z.object({
+  mode: z.literal('login').optional(),
+  email: z.string().trim().email().max(180),
+  password: z.string().min(6).max(128),
+});
 
 export const counselorUpdateRequestSchema = z.object({
   status: z
