@@ -10,6 +10,12 @@ import {
   verifyPasswordCompat,
 } from '@/lib/security/student-admin-auth';
 
+export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
+
 const adminLoginSchema = z.object({
   username: z.string().trim().min(2).max(80),
   password: z.string().min(1).max(128),
@@ -18,18 +24,21 @@ const adminLoginSchema = z.object({
 export async function GET(req: NextRequest) {
   const admin = requirePlatformAdmin(req);
   if (!admin) {
-    return NextResponse.json({ authenticated: false }, { status: 401 });
+    return NextResponse.json({ authenticated: false }, { status: 401, headers: NO_STORE_HEADERS });
   }
-  return NextResponse.json({
-    authenticated: true,
-    admin: {
-      adminId: admin.adminId,
-      username: admin.username,
-      fullName: admin.fullName,
-      department: admin.department,
-      role: 'admin',
+  return NextResponse.json(
+    {
+      authenticated: true,
+      admin: {
+        adminId: admin.adminId,
+        username: admin.username,
+        fullName: admin.fullName,
+        department: admin.department,
+        role: 'admin',
+      },
     },
-  });
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {

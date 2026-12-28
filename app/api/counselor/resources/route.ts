@@ -7,17 +7,28 @@ import {
   recordAuditLog,
 } from '@/lib/mental-health/db/repository';
 
+export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
+
 export async function GET(req: NextRequest) {
   const actor = requireCounselorActor(req);
   if (!actor) {
     return NextResponse.json(
       { error: 'Counselor authorization required.' },
-      { status: 401 }
+      { status: 401, headers: NO_STORE_HEADERS }
     );
   }
 
-  const resources = await listResources(true);
-  return NextResponse.json({ resources });
+  try {
+    const resources = await listResources(true);
+    return NextResponse.json({ resources }, { headers: NO_STORE_HEADERS });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to load wellness resources.';
+    return NextResponse.json({ error: message }, { status: 503, headers: NO_STORE_HEADERS });
+  }
 }
 
 export async function POST(req: NextRequest) {

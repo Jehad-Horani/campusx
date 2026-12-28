@@ -23,6 +23,9 @@ import {
   Mail,
   Shield,
   HeartHandshake,
+  RefreshCw,
+  MapPin,
+  Briefcase,
 } from 'lucide-react';
 import {
   AppointmentRecord,
@@ -89,7 +92,6 @@ export function CounselorPortal() {
 
   const [token, setToken] = useState<string | null>(null);
   const [counselor, setCounselor] = useState<CounselorPublicProfile | null>(null);
-  const [storageMode, setStorageMode] = useState<'supabase' | 'local-preview'>('supabase');
 
   // Login-only auth form fields
   const [email, setEmail] = useState('');
@@ -113,6 +115,7 @@ export function CounselorPortal() {
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [resources, setResources] = useState<WellnessResource[]>([]);
   const [loadingData, setLoadingData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Requests filters & drawer
   const [statusFilter, setStatusFilter] = useState('all');
@@ -162,6 +165,7 @@ export function CounselorPortal() {
   const refreshDashboard = useCallback(
     async (authToken: string) => {
       setLoadingData(true);
+      setLoadError(null);
       const headers = { Authorization: `Bearer ${authToken}` };
       try {
         const [ovRes, reqRes, apptRes, fuRes, resRes] = await Promise.all([
@@ -177,32 +181,83 @@ export function CounselorPortal() {
           fetch('/api/counselor/resources', { headers, cache: 'no-store' }),
         ]);
 
+        const responses = [ovRes, reqRes, apptRes, fuRes, resRes];
+        const authFailure = responses.find((r) => r.status === 401 || r.status === 403);
+        if (authFailure) {
+          const errData = await authFailure.json().catch(() => ({}));
+          setToken(null);
+          setCounselor(null);
+          setAuthError(
+            lang === 'ar'
+              ? errData.errorAr ||
+                  errData.error ||
+                  'انتهت صلاحية الجلسة أو تم تعطيل الحساب. يرجى تسجيل الدخول مجدداً.'
+              : errData.error || 'Your session expired or account is inactive. Please sign in again.'
+          );
+          return;
+        }
+
+        const failedErrors: string[] = [];
+
         if (ovRes.ok) {
-          const d = await ovRes.json();
-          setMetrics(d.metrics);
-          if (d.storageMode) setStorageMode(d.storageMode);
+          const d = await ovRes.json().catch(() => null);
+          if (d?.metrics) setMetrics(d.metrics);
+          if (d?.counselor) setCounselor(d.counselor as CounselorPublicProfile);
+        } else {
+          const errData = await ovRes.json().catch(() => ({}));
+          failedErrors.push(errData.error || `Overview (${ovRes.status})`);
         }
+
         if (reqRes.ok) {
-          const d = await reqRes.json();
-          setRequests(Array.isArray(d.requests) ? d.requests : []);
+          const d = await reqRes.json().catch(() => null);
+          setRequests(Array.isArray(d?.requests) ? d.requests : []);
+        } else {
+          const errData = await reqRes.json().catch(() => ({}));
+          failedErrors.push(errData.error || `Requests (${reqRes.status})`);
         }
+
         if (apptRes.ok) {
-          const d = await apptRes.json();
-          setAppointments(Array.isArray(d.appointments) ? d.appointments : []);
+          const d = await apptRes.json().catch(() => null);
+          setAppointments(Array.isArray(d?.appointments) ? d.appointments : []);
+        } else {
+          const errData = await apptRes.json().catch(() => ({}));
+          failedErrors.push(errData.error || `Appointments (${apptRes.status})`);
         }
+
         if (fuRes.ok) {
-          const d = await fuRes.json();
-          setSafetyEvents(Array.isArray(d.safetyEvents) ? d.safetyEvents : []);
+          const d = await fuRes.json().catch(() => null);
+          setSafetyEvents(Array.isArray(d?.safetyEvents) ? d.safetyEvents : []);
+        } else {
+          const errData = await fuRes.json().catch(() => ({}));
+          failedErrors.push(errData.error || `Safety alerts (${fuRes.status})`);
         }
+
         if (resRes.ok) {
-          const d = await resRes.json();
-          setResources(Array.isArray(d.resources) ? d.resources : []);
+          const d = await resRes.json().catch(() => null);
+          setResources(Array.isArray(d?.resources) ? d.resources : []);
+        } else {
+          const errData = await resRes.json().catch(() => ({}));
+          failedErrors.push(errData.error || `Resources (${resRes.status})`);
         }
+
+        if (failedErrors.length > 0) {
+          setLoadError(
+            lang === 'ar'
+              ? `تعذر تحميل بعض بيانات المرشد من قاعدة البيانات: ${failedErrors[0]}`
+              : `Could not load some counselor data from database: ${failedErrors[0]}`
+          );
+        }
+      } catch {
+        setLoadError(
+          lang === 'ar'
+            ? 'تعذر الاتصال بالخادم لتحميل بيانات المرشد. يرجى المحاولة مجدداً.'
+            : 'Unable to reach the server to load counselor data. Please try again.'
+        );
       } finally {
         setLoadingData(false);
       }
     },
-    [statusFilter, urgencyFilter, searchQuery]
+    [statusFilter, urgencyFilter, searchQuery, lang]
   );
 
   useEffect(() => {
@@ -240,7 +295,6 @@ export function CounselorPortal() {
 
       setToken(data.token);
       setCounselor(data.counselor);
-      if (data.storageMode) setStorageMode(data.storageMode);
       setPassword('');
     } catch {
       setAuthError(lang === 'ar' ? 'خطأ في الشبكة أثناء تسجيل الدخول.' : 'Network error during sign-in.');
@@ -734,12 +788,21 @@ export function CounselorPortal() {
                 {lang === 'ar' ? 'لوحة تحكم الإرشاد النفسي — CampusX' : 'CampusX Counselor Operations'}
               </h1>
               <p className="text-xs text-[#475569]">
-                {counselor.fullName} · {counselor.displayTitle} ({storageMode})
+                {counselor.fullName} · {counselor.displayTitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={loadingData}
+              onClick={() => token && void refreshDashboard(token)}
+              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-white hover:bg-[#EEF3F9] border border-[#DCE4EF] text-xs font-semibold text-[#0F172A] cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#0284C7] ${loadingData ? 'animate-spin' : ''}`} />
+              <span>{lang === 'ar' ? 'تحديث' : 'Refresh'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
@@ -759,6 +822,7 @@ export function CounselorPortal() {
               onClick={() => {
                 setToken(null);
                 setCounselor(null);
+                setLoadError(null);
               }}
               className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-[#0D1628] hover:bg-[#16233E] text-white text-xs font-bold cursor-pointer transition-colors"
             >
@@ -782,14 +846,50 @@ export function CounselorPortal() {
             <span>{actionError}</span>
           </div>
         )}
+        {loadError && (
+          <div className="p-4 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-xs font-medium text-[#BE123C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2 leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => token && void refreshDashboard(token)}
+              className="h-8 px-3 rounded-lg bg-white border border-[#FECDD3] text-[#BE123C] font-semibold shrink-0 cursor-pointer hover:bg-[#FFE4E6]"
+            >
+              {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+            </button>
+          </div>
+        )}
 
         {/* Counselor Navigation Tabs */}
         <nav className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-[#E2E8F0]">
           {[
             { id: 'overview' as const, label: lang === 'ar' ? 'نظرة عامة' : 'Overview', icon: ShieldCheck },
-            { id: 'requests' as const, label: lang === 'ar' ? 'طلبات الدعم' : 'Support Requests', icon: Users },
-            { id: 'appointments' as const, label: lang === 'ar' ? 'المواعيد' : 'Appointments', icon: Calendar },
-            { id: 'resources' as const, label: lang === 'ar' ? 'مكتبة العافية' : 'Wellness Resources', icon: BookOpen },
+            {
+              id: 'requests' as const,
+              label:
+                lang === 'ar'
+                  ? `طلبات الدعم (${requests.length})`
+                  : `Support Requests (${requests.length})`,
+              icon: Users,
+            },
+            {
+              id: 'appointments' as const,
+              label:
+                lang === 'ar'
+                  ? `المواعيد (${appointments.length})`
+                  : `Appointments (${appointments.length})`,
+              icon: Calendar,
+            },
+            {
+              id: 'resources' as const,
+              label:
+                lang === 'ar'
+                  ? `مكتبة العافية (${resources.length})`
+                  : `Wellness Resources (${resources.length})`,
+              icon: BookOpen,
+            },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -815,6 +915,41 @@ export function CounselorPortal() {
         {/* OVERVIEW TAB */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
+            {/* Counselor Account Profile Summary */}
+            <div className="p-5 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-extrabold text-[#0F172A] break-words">
+                    {counselor.fullName}
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD]">
+                    {counselor.role === 'supervisor'
+                      ? lang === 'ar'
+                        ? 'مشرف إرشاد نفسي'
+                        : 'Counseling Supervisor'
+                      : lang === 'ar'
+                      ? 'مرشد نفسي'
+                      : 'University Counselor'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#475569]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Briefcase className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                    <span>
+                      {counselor.displayTitle} · {counselor.specialization}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                    <span>{counselor.officeLocation}</span>
+                  </span>
+                </div>
+              </div>
+              <div className="text-xs text-[#475569] font-mono bg-[#F7F9FC] border border-[#E2E8F0] px-3.5 py-2 rounded-xl self-start md:self-center break-all">
+                {counselor.email}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {[
                 {

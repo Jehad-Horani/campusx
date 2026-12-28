@@ -26,6 +26,7 @@ import {
 import {
   getSupabaseServerClient,
   isSupabaseServerConfigured,
+  isSupabaseUrlConfigured,
 } from '@/lib/mental-health/db/supabase-server';
 import { DEFAULT_APPROVED_RESOURCES } from '@/lib/mental-health/knowledge/approved-resources';
 import { CURRENT_CONSENT_VERSION } from '@/lib/mental-health/validation/schemas';
@@ -873,21 +874,23 @@ export async function listSafetyEvents(): Promise<SafetyEventRecord[]> {
       .select('*')
       .order('created_at', { ascending: false })
       .limit(100);
-    if (!error && data) {
-      return data.map((r) => ({
-        id: r.id,
-        sessionId: r.session_id,
-        studentId: r.student_id,
-        signalCategory: r.signal_category,
-        routeTriggered: r.route_triggered,
-        workflowStatus: r.workflow_status,
-        assignedCounselorId: r.assigned_counselor_id,
-        detectionSource: r.detection_source,
-        reviewNotes: r.review_notes,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+    if (error) {
+      console.error('[MH] listSafetyEvents failed:', error.code, error.message);
+      throw new Error(`Failed to load safety events from database (${error.code || 'db_error'}).`);
     }
+    return (data || []).map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      studentId: r.student_id,
+      signalCategory: r.signal_category,
+      routeTriggered: r.route_triggered,
+      workflowStatus: r.workflow_status,
+      assignedCounselorId: r.assigned_counselor_id,
+      detectionSource: r.detection_source,
+      reviewNotes: r.review_notes,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
   }
 
   return Array.from(getMemoryStore().safetyEvents.values()).sort((a, b) =>
@@ -1092,26 +1095,29 @@ export async function listCounselorSupportRequests(): Promise<SupportRequestReco
       .order('created_at', { ascending: false })
       .limit(200);
 
-    if (!error && data) {
-      items = data.map((r) => ({
-        id: r.id,
-        studentId: r.student_id,
-        sessionId: r.session_id,
-        counselorId: r.counselor_id,
-        topicCategory: r.topic_category,
-        urgencyLevel: r.urgency_level,
-        preferredContactMethod: r.preferred_contact_method,
-        preferredTimeWindow: r.preferred_time_window,
-        studentMessage: r.student_message,
-        sharedSummary: r.consent_share_summary ? r.shared_summary : null,
-        consentShareContact: Boolean(r.consent_share_contact),
-        consentShareSummary: Boolean(r.consent_share_summary),
-        status: r.status,
-        counselorInternalNotes: r.counselor_internal_notes,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+    if (error) {
+      console.error('[MH] listCounselorSupportRequests failed:', error.code, error.message);
+      throw new Error(`Failed to load support requests from database (${error.code || 'db_error'}).`);
     }
+
+    items = (data || []).map((r) => ({
+      id: r.id,
+      studentId: r.student_id,
+      sessionId: r.session_id,
+      counselorId: r.counselor_id,
+      topicCategory: r.topic_category,
+      urgencyLevel: r.urgency_level,
+      preferredContactMethod: r.preferred_contact_method,
+      preferredTimeWindow: r.preferred_time_window,
+      studentMessage: r.student_message,
+      sharedSummary: r.consent_share_summary ? r.shared_summary : null,
+      consentShareContact: Boolean(r.consent_share_contact),
+      consentShareSummary: Boolean(r.consent_share_summary),
+      status: r.status,
+      counselorInternalNotes: r.counselor_internal_notes,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
   } else {
     items = Array.from(getMemoryStore().supportRequests.values()).sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
@@ -1240,16 +1246,20 @@ export async function findCounselorByEmail(
     const { data, error } = await sb
       .from('counselors')
       .select('*')
-      .eq('email', clean)
+      .ilike('email', clean)
       .limit(1);
-    if (!error && data && data.length > 0) {
+    if (error) {
+      console.error('[MH] findCounselorByEmail failed:', error.code, error.message);
+      throw new Error(`Counselor lookup failed (${error.code || 'db_error'}).`);
+    }
+    if (data && data.length > 0) {
       const r = data[0];
       return {
         ...mapCounselorPublicRow(r),
         passwordHash: String(r.password_hash),
       };
     }
-    if (!error) return null;
+    return null;
   }
 
   for (const c of getMemoryStore().counselors.values()) {
@@ -1268,14 +1278,18 @@ export async function findCounselorById(
       .select('*')
       .eq('id', id)
       .limit(1);
-    if (!error && data && data.length > 0) {
+    if (error) {
+      console.error('[MH] findCounselorById failed:', error.code, error.message);
+      throw new Error(`Counselor profile lookup failed (${error.code || 'db_error'}).`);
+    }
+    if (data && data.length > 0) {
       const r = data[0];
       return {
         ...mapCounselorPublicRow(r),
         passwordHash: String(r.password_hash),
       };
     }
-    if (!error) return null;
+    return null;
   }
 
   return getMemoryStore().counselors.get(id) || null;
@@ -1290,9 +1304,17 @@ export async function listAllCounselorsForAdmin(): Promise<CounselorPublicProfil
         'id, email, full_name, display_title, specialization, role, office_location, languages, is_active, created_at'
       )
       .order('created_at', { ascending: false });
-    if (!error && data) {
-      return data.map((r) => mapCounselorPublicRow(r as Record<string, unknown>));
+    if (error) {
+      console.error('[MH] listAllCounselorsForAdmin failed:', error.code, error.message);
+      throw new Error(`Failed to load counselor accounts from database (${error.code || 'db_error'}).`);
     }
+    return (data || []).map((r) => mapCounselorPublicRow(r as Record<string, unknown>));
+  }
+
+  if (isSupabaseUrlConfigured()) {
+    throw new Error(
+      'Database service key (SUPABASE_SERVICE_ROLE_KEY) is not configured on the server. Counselor accounts cannot be loaded from Supabase.'
+    );
   }
 
   return Array.from(getMemoryStore().counselors.values())
@@ -1317,6 +1339,17 @@ export async function createCounselorAccount(params: {
   | { ok: false; status: number; error: string }
 > {
   const cleanEmail = params.email.trim().toLowerCase();
+  const sb = getSupabaseServerClient();
+
+  if (!sb && isSupabaseUrlConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Database service key (SUPABASE_SERVICE_ROLE_KEY) is missing on the server, so the counselor account cannot be saved to Supabase.',
+    };
+  }
+
   const existing = await findCounselorByEmail(cleanEmail);
   if (existing) {
     return {
@@ -1335,7 +1368,7 @@ export async function createCounselorAccount(params: {
     fullName: params.fullName.trim(),
     displayTitle: params.displayTitle.trim() || 'University Counselor',
     specialization: params.specialization.trim() || 'Student Wellness & Academic Support',
-    role: params.role,
+    role: params.role === 'supervisor' ? 'supervisor' : 'counselor',
     officeLocation:
       params.officeLocation?.trim() ||
       'Deanship of Student Affairs — Building 10 (Counseling Unit)',
@@ -1344,7 +1377,6 @@ export async function createCounselorAccount(params: {
     createdAt: now,
   };
 
-  const sb = getSupabaseServerClient();
   if (sb) {
     const { data, error } = await sb
       .from('counselors')
@@ -1365,6 +1397,7 @@ export async function createCounselorAccount(params: {
       );
 
     if (error) {
+      console.error('[MH] createCounselorAccount insert failed:', error.code, error.message);
       if (error.code === '23505') {
         return {
           ok: false,
@@ -1375,7 +1408,7 @@ export async function createCounselorAccount(params: {
       return {
         ok: false,
         status: 500,
-        error: 'Could not save counselor account to database.',
+        error: `Could not save counselor account to database (${error.code || 'db_error'}).`,
       };
     }
 
@@ -1684,24 +1717,26 @@ export async function listAppointments(filter?: {
       if (filter?.counselorId) query = query.eq('counselor_id', filter.counselorId);
 
       const { data, error } = await query;
-      if (!error && data) {
-        return data.map((r) => ({
-          id: r.id,
-          supportRequestId: r.support_request_id,
-          studentId: r.student_id,
-          counselorId: r.counselor_id,
-          scheduledStart: r.scheduled_start,
-          scheduledEnd: r.scheduled_end,
-          timezone: r.timezone || 'Asia/Amman',
-          modality: r.modality,
-          locationOrLink: r.location_or_link,
-          status: r.status,
-          studentVisibleNotes: r.student_visible_notes,
-          counselorPrivateNotes: r.counselor_private_notes,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at,
-        }));
+      if (error) {
+        console.error('[MH] listAppointments failed:', error.code, error.message);
+        throw new Error(`Failed to load appointments from database (${error.code || 'db_error'}).`);
       }
+      return (data || []).map((r) => ({
+        id: r.id,
+        supportRequestId: r.support_request_id,
+        studentId: r.student_id,
+        counselorId: r.counselor_id,
+        scheduledStart: r.scheduled_start,
+        scheduledEnd: r.scheduled_end,
+        timezone: r.timezone || 'Asia/Amman',
+        modality: r.modality,
+        locationOrLink: r.location_or_link,
+        status: r.status,
+        studentVisibleNotes: r.student_visible_notes,
+        counselorPrivateNotes: r.counselor_private_notes,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
     }
   }
 
@@ -1887,21 +1922,23 @@ export async function listFollowUps(): Promise<FollowUpRecord[]> {
       .select('*')
       .order('follow_up_date', { ascending: true })
       .limit(100);
-    if (!error && data) {
-      return data.map((r) => ({
-        id: r.id,
-        supportRequestId: r.support_request_id,
-        safetyEventId: r.safety_event_id,
-        studentId: r.student_id,
-        counselorId: r.counselor_id,
-        followUpDate: r.follow_up_date,
-        status: r.status,
-        outcomeSummary: r.outcome_summary,
-        nextAction: r.next_action,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+    if (error) {
+      console.error('[MH] listFollowUps failed:', error.code, error.message);
+      throw new Error(`Failed to load follow-up records from database (${error.code || 'db_error'}).`);
     }
+    return (data || []).map((r) => ({
+      id: r.id,
+      supportRequestId: r.support_request_id,
+      safetyEventId: r.safety_event_id,
+      studentId: r.student_id,
+      counselorId: r.counselor_id,
+      followUpDate: r.follow_up_date,
+      status: r.status,
+      outcomeSummary: r.outcome_summary,
+      nextAction: r.next_action,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
   }
 
   return Array.from(getMemoryStore().followUps.values()).sort((a, b) =>

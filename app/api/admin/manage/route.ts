@@ -11,6 +11,7 @@ import {
 import {
   createCounselorAccount,
   deleteCounselorAccount,
+  getStorageMode,
   listAllCounselorsForAdmin,
   recordAuditLog,
   updateCounselorAccount,
@@ -32,11 +33,23 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const [admins, counselors] = await Promise.all([
-    listServerAdmins(),
-    listAllCounselorsForAdmin(),
-  ]);
-  return NextResponse.json({ admins, counselors }, { headers: NO_STORE_HEADERS });
+  try {
+    const [admins, counselors] = await Promise.all([
+      listServerAdmins(),
+      listAllCounselorsForAdmin(),
+    ]);
+    return NextResponse.json(
+      { admins, counselors, storageMode: getStorageMode() },
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to load administrator and counselor accounts.';
+    return NextResponse.json(
+      { error: message, storageMode: getStorageMode() },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
 }
 
 const manageActionSchema = z.discriminatedUnion('action', [
@@ -148,8 +161,15 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = manageActionSchema.safeParse(body);
     if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      const fieldName = firstIssue?.path?.join('.') || '';
+      const detail = firstIssue?.message
+        ? fieldName
+          ? `${fieldName}: ${firstIssue.message}`
+          : firstIssue.message
+        : 'Invalid administrative request payload.';
       return NextResponse.json(
-        { error: 'Invalid administrative request payload.' },
+        { error: detail },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
@@ -259,7 +279,7 @@ export async function POST(req: NextRequest) {
         });
 
         return NextResponse.json(
-          { ok: true, counselor: created.counselor },
+          { ok: true, counselor: created.counselor, storageMode: getStorageMode() },
           { status: 201, headers: NO_STORE_HEADERS }
         );
       }
@@ -309,7 +329,7 @@ export async function POST(req: NextRequest) {
         });
 
         return NextResponse.json(
-          { ok: true, counselor: updated.counselor },
+          { ok: true, counselor: updated.counselor, storageMode: getStorageMode() },
           { headers: NO_STORE_HEADERS }
         );
       }

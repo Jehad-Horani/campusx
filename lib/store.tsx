@@ -109,7 +109,9 @@ interface StoreContextType {
   }) => Promise<{ ok: boolean; error?: string }>;
   deleteAdminAccount: (id: string) => Promise<void>;
   counselorAccounts: CounselorPublicProfile[];
-  refreshCounselorAccounts: () => Promise<void>;
+  isLoadingCounselors: boolean;
+  counselorsError: string | null;
+  refreshCounselorAccounts: (tokenOverride?: string) => Promise<{ ok: boolean; error?: string }>;
   createCounselorAccountAdmin: (data: {
     email: string;
     password: string;
@@ -118,7 +120,7 @@ interface StoreContextType {
     specialization: string;
     role: 'counselor' | 'supervisor';
     officeLocation?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; counselor?: CounselorPublicProfile; error?: string }>;
   updateCounselorAccountAdmin: (
     counselorId: string,
     updates: {
@@ -235,6 +237,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [currentAdmin, setCurrentAdmin] = useState<Administrator | null>(null);
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>(INITIAL_ADMIN_ACCOUNTS);
   const [counselorAccounts, setCounselorAccounts] = useState<CounselorPublicProfile[]>([]);
+  const [isLoadingCounselors, setIsLoadingCounselors] = useState(false);
+  const [counselorsError, setCounselorsError] = useState<string | null>(null);
 
   // Academic Data (isolated per student; never leak demo courses to other accounts)
   const [courses, setCourses] = useState<Course[]>([]);
@@ -1202,8 +1206,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403) {
+        showToast('Administrator session expired. Please sign in again.');
         setIsAdminAuthenticated(false);
         setAdminAuthToken(null);
         setCurrentAdmin(null);
@@ -1215,6 +1220,60 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const refreshCounselorAccounts = useCallback(
+    async (tokenOverride?: string): Promise<{ ok: boolean; error?: string }> => {
+      const tokenToUse = tokenOverride || adminAuthToken;
+      if (!tokenToUse) {
+        return { ok: false, error: 'Administrator session required.' };
+      }
+      setIsLoadingCounselors(true);
+      setCounselorsError(null);
+      try {
+        const res = await fetch('/api/admin/manage', {
+          headers: { Authorization: `Bearer ${tokenToUse}` },
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          setIsAdminAuthenticated(false);
+          setAdminAuthToken(null);
+          setCurrentAdmin(null);
+          const msg = data.error || 'Administrator session expired. Please sign in again.';
+          setCounselorsError(msg);
+          return { ok: false, error: msg };
+        }
+        if (!res.ok) {
+          const msg = data.error || 'Could not load counselor accounts from database.';
+          setCounselorsError(msg);
+          return { ok: false, error: msg };
+        }
+        if (Array.isArray(data.admins)) {
+          setAdminAccounts(
+            data.admins.map((a: Record<string, unknown>) => ({
+              id: String(a.id),
+              username: String(a.username),
+              passwordHash: '',
+              fullName: String(a.fullName || a.username),
+              department: String(a.department || 'Administration'),
+              createdAt: String(a.createdAt || ''),
+            }))
+          );
+        }
+        if (Array.isArray(data.counselors)) {
+          setCounselorAccounts(data.counselors as CounselorPublicProfile[]);
+        }
+        return { ok: true };
+      } catch {
+        const msg = 'Unable to reach server to load counselor accounts.';
+        setCounselorsError(msg);
+        return { ok: false, error: msg };
+      } finally {
+        setIsLoadingCounselors(false);
+      }
+    },
+    [adminAuthToken]
+  );
+
   const loginAdmin: StoreContextType['loginAdmin'] = async (username, password) => {
     try {
       const res = await fetch('/api/admin/auth', {
@@ -1222,7 +1281,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.token || !data.admin) {
         return { ok: false, error: data.error || 'Invalid administrator credentials.' };
       }
@@ -1232,32 +1291,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setIsAdminAuthenticated(true);
 
       // Hydrate latest admin & counselor lists through RBAC-protected endpoint
-      try {
-        const listRes = await fetch('/api/admin/manage', {
-          headers: { Authorization: `Bearer ${data.token}` },
-          cache: 'no-store',
-        });
-        if (listRes.ok) {
-          const listData = await listRes.json();
-          if (Array.isArray(listData.admins)) {
-            setAdminAccounts(
-              listData.admins.map((a: Record<string, unknown>) => ({
-                id: String(a.id),
-                username: String(a.username),
-                passwordHash: '',
-                fullName: String(a.fullName || a.username),
-                department: String(a.department || 'Administration'),
-                createdAt: String(a.createdAt || ''),
-              }))
-            );
-          }
-          if (Array.isArray(listData.counselors)) {
-            setCounselorAccounts(listData.counselors as CounselorPublicProfile[]);
-          }
-        }
-      } catch {
-        // ignore secondary refresh error
-      }
+      await refreshCounselorAccounts(data.token);
 
       return { ok: true };
     } catch {
@@ -1270,6 +1304,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAdminAuthToken(null);
     setCurrentAdmin(null);
     setCounselorAccounts([]);
+    setCounselorsError(null);
   };
 
   const adminUpdateStudent = async (studentId: string, updates: Partial<Student>) => {
@@ -1347,24 +1382,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast('Admin account removed.');
   };
 
-  const refreshCounselorAccounts = async () => {
-    if (!adminAuthToken) return;
-    try {
-      const res = await fetch('/api/admin/manage', {
-        headers: { Authorization: `Bearer ${adminAuthToken}` },
-        cache: 'no-store',
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.counselors)) {
-          setCounselorAccounts(data.counselors as CounselorPublicProfile[]);
-        }
-      }
-    } catch {
-      // ignore transient network error
-    }
-  };
-
   const createCounselorAccountAdmin: StoreContextType['createCounselorAccountAdmin'] = async (
     data
   ) => {
@@ -1381,11 +1398,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) {
       return { ok: false, error: res.error || 'Could not create counselor account.' };
     }
-    if (res.counselor) {
-      setCounselorAccounts((prev) => [res.counselor as CounselorPublicProfile, ...prev]);
+    const createdCounselor = res.counselor as CounselorPublicProfile | undefined;
+    if (createdCounselor) {
+      setCounselorAccounts((prev) => [
+        createdCounselor,
+        ...prev.filter((c) => c.id !== createdCounselor.id),
+      ]);
     }
-    showToast(`Counselor account created: ${data.fullName.trim()}`);
-    return { ok: true };
+    // Re-sync directly from database so the directory always reflects persisted rows
+    await refreshCounselorAccounts();
+    showToast(`Counselor account saved to database: ${data.fullName.trim()}`);
+    return { ok: true, counselor: createdCounselor };
   };
 
   const updateCounselorAccountAdmin: StoreContextType['updateCounselorAccountAdmin'] = async (
@@ -1404,6 +1427,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const updated = res.counselor as CounselorPublicProfile;
       setCounselorAccounts((prev) => prev.map((c) => (c.id === counselorId ? updated : c)));
     }
+    await refreshCounselorAccounts();
     showToast(
       updates.newPassword
         ? 'Counselor account and password updated.'
@@ -2113,6 +2137,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         createAdminAccount,
         deleteAdminAccount,
         counselorAccounts,
+        isLoadingCounselors,
+        counselorsError,
         refreshCounselorAccounts,
         createCounselorAccountAdmin,
         updateCounselorAccountAdmin,

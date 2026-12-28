@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
@@ -48,6 +48,8 @@ export function AdminDashboardView() {
     createAdminAccount,
     deleteAdminAccount,
     counselorAccounts,
+    isLoadingCounselors,
+    counselorsError,
     refreshCounselorAccounts,
     createCounselorAccountAdmin,
     updateCounselorAccountAdmin,
@@ -100,6 +102,11 @@ export function AdminDashboardView() {
   const [newCnsSpec, setNewCnsSpec] = useState('Student Wellness & Academic Support');
   const [newCnsOffice, setNewCnsOffice] = useState('Building 10 — Deanship of Student Affairs');
   const [counselorCreateError, setCounselorCreateError] = useState<string | null>(null);
+  const [counselorCreateSuccess, setCounselorCreateSuccess] = useState<{
+    fullName: string;
+    email: string;
+    role: string;
+  } | null>(null);
   const [isCreatingCounselor, setIsCreatingCounselor] = useState(false);
   const [isRefreshingCounselors, setIsRefreshingCounselors] = useState(false);
 
@@ -133,6 +140,14 @@ export function AdminDashboardView() {
 
   // Generic busy guard for row action buttons
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
+  // Auto-load counselor accounts from the database when authenticated or when opening the Counselors tab
+  useEffect(() => {
+    if (!isAdminAuthenticated) return;
+    if (activeTab === 'counselors') {
+      void refreshCounselorAccounts();
+    }
+  }, [isAdminAuthenticated, activeTab, refreshCounselorAccounts]);
 
   const runRowAction = async (key: string, fn: () => Promise<void>) => {
     if (busyActionId) return;
@@ -221,13 +236,26 @@ export function AdminDashboardView() {
     e.preventDefault();
     if (isCreatingCounselor) return;
     setCounselorCreateError(null);
+    setCounselorCreateSuccess(null);
+
+    const pwd = newCnsPassword;
+    if (pwd.length < 8 || !/[A-Z]/.test(pwd) || !/[a-z]/.test(pwd) || !/\d/.test(pwd)) {
+      setCounselorCreateError(
+        'Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number (e.g. Counselor2026).'
+      );
+      return;
+    }
+
     setIsCreatingCounselor(true);
     try {
+      const submittedName = newCnsFullName.trim();
+      const submittedEmail = newCnsEmail.trim().toLowerCase();
+      const submittedRole = newCnsRole;
       const res = await createCounselorAccountAdmin({
-        fullName: newCnsFullName.trim(),
-        email: newCnsEmail.trim(),
+        fullName: submittedName,
+        email: submittedEmail,
         password: newCnsPassword,
-        role: newCnsRole,
+        role: submittedRole,
         displayTitle: newCnsTitle.trim() || 'University Counselor',
         specialization: newCnsSpec.trim() || 'Student Wellness & Academic Support',
         officeLocation: newCnsOffice.trim() || 'Building 10 — Deanship of Student Affairs',
@@ -235,6 +263,11 @@ export function AdminDashboardView() {
       if (!res.ok) {
         setCounselorCreateError(res.error || 'Could not create counselor account.');
       } else {
+        setCounselorCreateSuccess({
+          fullName: res.counselor?.fullName || submittedName,
+          email: res.counselor?.email || submittedEmail,
+          role: res.counselor?.role || submittedRole,
+        });
         setNewCnsFullName('');
         setNewCnsEmail('');
         setNewCnsPassword('');
@@ -796,9 +829,27 @@ export function AdminDashboardView() {
               </div>
 
               {counselorCreateError && (
-                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] font-medium flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] font-medium flex items-start gap-2 leading-relaxed">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{counselorCreateError}</span>
+                </div>
+              )}
+
+              {counselorCreateSuccess && (
+                <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] space-y-1 leading-relaxed">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>Counselor saved to database</span>
+                  </div>
+                  <div className="text-[11px] text-[#065F46]">
+                    <span className="font-semibold">{counselorCreateSuccess.fullName}</span> (
+                    <span className="font-mono">{counselorCreateSuccess.email}</span> ·{' '}
+                    {counselorCreateSuccess.role}) can now sign in at{' '}
+                    <Link href="/counselor" className="underline font-semibold">
+                      /counselor
+                    </Link>
+                    .
+                  </div>
                 </div>
               )}
 
@@ -961,7 +1012,28 @@ export function AdminDashboardView() {
                 </div>
               </div>
 
-              {filteredCounselors.length === 0 ? (
+              {counselorsError && (
+                <div className="p-4 rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] text-xs text-[#BE123C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2 leading-relaxed">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{counselorsError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRefreshCounselors}
+                    className="h-8 px-3 rounded-lg bg-white border border-[#FECDD3] text-[#BE123C] font-semibold shrink-0 cursor-pointer hover:bg-[#FFE4E6]"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {isLoadingCounselors && counselorAccounts.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-white border border-[#E2E8F0] text-center text-xs text-[#64748B] flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0284C7]" />
+                  <span>Loading counselor accounts from database...</span>
+                </div>
+              ) : filteredCounselors.length === 0 ? (
                 <div className="p-10 rounded-2xl bg-white border border-[#E2E8F0] text-center text-xs text-[#64748B]">
                   {counselorAccounts.length === 0
                     ? 'No counselor accounts created yet. Create the first counselor account using the form.'

@@ -10,17 +10,26 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
+
 export async function GET(req: NextRequest) {
   const actor = requireCounselorActor(req);
   if (!actor) {
     return NextResponse.json(
       { error: 'Counselor authorization required.' },
-      { status: 401 }
+      { status: 401, headers: NO_STORE_HEADERS }
     );
   }
 
-  const appointments = await listAppointments();
-  return NextResponse.json({ appointments });
+  try {
+    const appointments = await listAppointments();
+    return NextResponse.json({ appointments }, { headers: NO_STORE_HEADERS });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to load appointments.';
+    return NextResponse.json({ error: message }, { status: 503, headers: NO_STORE_HEADERS });
+  }
 }
 
 export async function POST(req: NextRequest) {
