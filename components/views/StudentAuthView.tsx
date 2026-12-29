@@ -223,15 +223,17 @@ export function StudentAuthView() {
           className="pointer-events-none absolute -top-16 -right-16 w-56 h-56 rounded-full bg-[#0284C7]/15 blur-3xl"
         />
         <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center space-y-2.5">
-          <Image
-            src="/assets/aistudio/LOGO_bc48159f.png"
-            alt="CampusX Logo"
-            width={168}
-            height={46}
-            referrerPolicy="no-referrer"
-            className="h-9 w-auto object-contain"
-            priority
-          />
+          <div className="w-16 h-16 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-lg">
+            <Image
+              src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+              alt="CampusX Logo"
+              width={128}
+              height={128}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+              priority
+            />
+          </div>
           <p className="text-xs text-[#94A3B8]">
             Applied Science Private University · Student Workspace
           </p>
@@ -241,19 +243,28 @@ export function StudentAuthView() {
         </div>
       </header>
 
-      {/* Desktop Left Signature CampusX Midnight Brand Panel — Preserved verbatim */}
+      {/* Desktop Left Signature CampusX Midnight Brand Panel */}
       <section className="hidden lg:flex lg:col-span-5 bg-[#0F1F38] text-[#F1F5F9] p-8 sm:p-12 lg:p-14 flex-col justify-between gap-10">
-        <div className="relative z-10 space-y-2">
-          <Image
-            src="/assets/aistudio/LOGO_bc48159f.png"
-            alt="CampusX Logo"
-            width={168}
-            height={46}
-            referrerPolicy="no-referrer"
-            className="h-10 sm:h-11 w-auto object-contain"
-            priority
-          />
-          <div className="text-xs text-[#94A3B8]">Applied Science Private University</div>
+        <div className="relative z-10 flex items-center gap-3.5">
+          <div className="w-14 h-14 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 shadow-md">
+            <Image
+              src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+              alt="CampusX Logo"
+              width={112}
+              height={112}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+              priority
+            />
+          </div>
+          <div>
+            <div className="text-xl font-bold text-white tracking-tight leading-tight">
+              CampusX
+            </div>
+            <div className="text-xs text-[#94A3B8] mt-0.5">
+              Applied Science Private University
+            </div>
+          </div>
         </div>
 
         <div className="relative z-10 space-y-8 max-w-md">

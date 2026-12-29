@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   ShieldCheck,
   Users,
@@ -22,7 +23,6 @@ import {
   EyeOff,
   Mail,
   Shield,
-  HeartHandshake,
   RefreshCw,
   MapPin,
   Briefcase,
@@ -518,8 +518,16 @@ export function CounselorPortal() {
           <div className="space-y-10 relative z-10">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#0284C7] flex items-center justify-center shrink-0">
-                  <HeartHandshake className="w-5 h-5 text-white" />
+                <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-white/20 shadow-sm shrink-0">
+                  <Image
+                    src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+                    alt="CampusX Logo"
+                    width={88}
+                    height={88}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    priority
+                  />
                 </div>
                 <div>
                   <div className="text-sm font-bold tracking-tight">CampusX</div>
@@ -618,8 +626,16 @@ export function CounselorPortal() {
           <main className="w-full max-w-md mx-auto my-6 sm:my-10 space-y-5">
             {/* Mobile-only compact identity bar */}
             <div className="lg:hidden rounded-2xl bg-[#0D1628] text-white px-4 py-3.5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#0284C7] flex items-center justify-center shrink-0">
-                <HeartHandshake className="w-5 h-5 text-white" />
+              <div className="w-10 h-10 rounded-xl overflow-hidden ring-1 ring-white/20 shadow-xs shrink-0">
+                <Image
+                  src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+                  alt="CampusX Logo"
+                  width={80}
+                  height={80}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                  priority
+                />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-bold leading-snug">
@@ -780,8 +796,16 @@ export function CounselorPortal() {
       <header className="bg-[#F7F9FC] border-b border-[#E2E8F0] text-[#0F172A] px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0D1628] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5 text-[#38BDF8]" />
+            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-[#0F172A]/10 shadow-xs shrink-0">
+              <Image
+                src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+                alt="CampusX Logo"
+                width={88}
+                height={88}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+                priority
+              />
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-extrabold text-[#0F172A] tracking-tight">

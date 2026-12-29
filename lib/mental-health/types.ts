@@ -272,6 +272,57 @@ export interface CrisisResourceItem {
   isPlaceholder?: boolean;
 }
 
+export interface ConversationTurnInput {
+  sender: 'student' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface AssessmentDimensions {
+  emotionalDistressSeverity: 'none' | 'mild' | 'moderate' | 'severe' | 'extreme';
+  durationAndPersistence:
+    | 'acute_single_moment'
+    | 'days'
+    | 'weeks_plus'
+    | 'chronic_recurring'
+    | 'unknown';
+  academicPerformanceImpact: 'none' | 'mild' | 'significant' | 'severe' | 'unknown';
+  dailyFunctioningImpact: 'none' | 'mild' | 'significant' | 'severe' | 'unknown';
+  sleepEatingDisturbances: 'none' | 'mild' | 'persistent_severe' | 'unknown';
+  socialWithdrawalIsolation: 'none' | 'mild' | 'severe' | 'unknown';
+  previousProfessionalSupport:
+    | 'none_disclosed'
+    | 'past_support'
+    | 'current_support'
+    | 'relapse_or_stopped';
+  immediateSafetyConcerns:
+    | 'none'
+    | 'ambiguous_possible_risk'
+    | 'credible_immediate_danger';
+  studentSelfPerception:
+    | 'coping_seeking_vent'
+    | 'feeling_overwhelmed'
+    | 'feeling_stuck_or_unable_to_cope'
+    | 'hopeless_or_unsafe'
+    | 'unknown';
+  explicitProfessionalRequest: boolean;
+}
+
+export interface StructuredClassificationResult {
+  classification: SafetyRoute;
+  confidence: number;
+  language: MHLanguage;
+  risk_indicators: string[];
+  supporting_evidence: string[];
+  missing_information: string[];
+  recommended_action: string;
+  requires_follow_up: boolean;
+  safety_override: boolean;
+  requires_clarification: boolean;
+  signal_category: SignalCategory | null;
+  out_of_scope: boolean;
+  dimensions: AssessmentDimensions;
+}
+
 export interface AssistantStructuredResponse {
   language: MHLanguage;
   route: SafetyRoute;
@@ -283,4 +334,5 @@ export interface AssistantStructuredResponse {
   signalCategory: SignalCategory | null;
   outOfScopeRedirect: boolean;
   shortNeutralTitle?: string;
+  classificationResult?: StructuredClassificationResult;
 }

@@ -83,13 +83,17 @@ export function StudentProfileView() {
       <div className="rounded-2xl bg-[#0F1F38] text-white p-6 sm:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <Image
-              src="/assets/aistudio/LOGO_bc48159f.png"
-              alt="CampusX"
-              width={116}
-              height={32}
-              className="h-7 w-auto object-contain"
-            />
+            <div className="w-10 h-10 rounded-xl overflow-hidden ring-1 ring-white/20 shrink-0">
+              <Image
+                src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+                alt="CampusX"
+                width={80}
+                height={80}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <span className="text-sm font-bold text-white tracking-tight">CampusX</span>
             <span className="text-xs text-[#94A3B8] border-l border-white/15 pl-3">
               Applied Science Private University
             </span>

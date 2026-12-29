@@ -3,6 +3,8 @@ import {
   AssistantStructuredResponse,
   DecryptedChatMessage,
   MHLanguage,
+  SafetyRoute,
+  StructuredClassificationResult,
   WellnessResource,
 } from '@/lib/mental-health/types';
 import { assistantModelOutputSchema } from '@/lib/mental-health/validation/schemas';
@@ -11,52 +13,60 @@ import {
   buildStreamingMentalHealthSystemInstruction,
 } from '@/lib/mental-health/ai/system-instructions';
 
-// Ultra-fast, low-latency Gemini models with minimal thinking stall for real-time student chat
-const FAST_CHAT_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_CHAT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const FALLBACK_CHAT_MODEL = 'gemini-helium';
-const ALLOWED_FAST_MODELS = new Set<string>([
-  'gemini-3.5-flash-lite',
-  'gemini-helium',
-  'gemini-3.5-flash',
-]);
+const MODEL_CALL_TIMEOUT_MS = 20_000;
+const STREAM_INIT_TIMEOUT_MS = 20_000;
 
-const FIRST_CHUNK_TIMEOUT_MS = 10_000;
-const CHUNK_IDLE_TIMEOUT_MS = 12_000;
-const NON_STREAM_TIMEOUT_MS = 15_000;
-
-function resolvePrimaryChatModel(): string {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  // Guard against unvalidated or hanging environment model overrides (e.g. gemini-3.8-flash)
-  if (configured && ALLOWED_FAST_MODELS.has(configured)) {
-    return configured;
-  }
-  return FAST_CHAT_MODEL;
-}
-
-function getModelFallbackOrder(): string[] {
-  const primary = resolvePrimaryChatModel();
-  if (primary === FALLBACK_CHAT_MODEL) {
-    return [FALLBACK_CHAT_MODEL, FAST_CHAT_MODEL];
-  }
-  return [primary, FALLBACK_CHAT_MODEL];
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
   });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+let cachedAiClient: GoogleGenAI | null = null;
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new GeminiServiceError('GEMINI_API_KEY is not configured on the server.', 503);
+  }
+  if (!cachedAiClient) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAiClient;
+}
+
+function buildChatGenerationConfig(model: string): Record<string, unknown> {
+  // Per Gemini Interactions API guidelines: never pass temperature to gemini-helium / gemini-4-*
+  // Use thinking_level: "minimal" for fast conversational streaming latency.
+  const isHeliumOrGen4 = model === 'gemini-helium' || model.startsWith('gemini-4-');
+  if (isHeliumOrGen4) {
+    return { thinking_level: 'minimal' };
+  }
+  return {
+    temperature: 0.45,
+    thinking_level: 'minimal',
+  };
+}
+
+export class GeminiServiceError extends Error {
+  statusCode: number;
+  isQuotaError: boolean;
+
+  constructor(message: string, statusCode = 503, isQuotaError = false) {
+    super(message);
+    this.name = 'GeminiServiceError';
+    this.statusCode = statusCode;
+    this.isQuotaError = isQuotaError;
+  }
 }
 
 const RESPONSE_JSON_SCHEMA = {
@@ -101,74 +111,85 @@ const RESPONSE_JSON_SCHEMA = {
     'offerProfessionalSupport',
     'requiresClarification',
     'recommendedResourceSlugs',
+    'signalCategory',
     'outOfScopeRedirect',
   ],
 };
 
-export class GeminiServiceError extends Error {
-  public readonly statusCode: number;
-  public readonly isQuotaError: boolean;
-
-  constructor(message: string, statusCode = 503, isQuotaError = false) {
-    super(message);
-    this.name = 'GeminiServiceError';
-    this.statusCode = statusCode;
-    this.isQuotaError = isQuotaError;
+function extractTextFromInteraction(interaction: unknown): string {
+  const obj = interaction as {
+    output_text?: string;
+    outputs?: Array<{ type?: string; text?: string }>;
+    steps?: Array<{
+      type?: string;
+      text?: string;
+      content?: string | Array<{ type?: string; text?: string }>;
+    }>;
+  };
+  if (typeof obj?.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text;
   }
-}
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new GeminiServiceError('GEMINI_API_KEY is not configured on the server.', 503);
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: { 'User-Agent': 'aistudio-build' },
-    },
-  });
-}
-
-function buildDeidentifiedTranscript(
-  recentHistory: DecryptedChatMessage[],
-  currentMessage: string,
-  ruleSafetyHint: string
-): string {
-  // Never pass student PII (name, university ID, email, phone) to Gemini.
-  const bounded = recentHistory.slice(-10).map((msg) => ({
-    role: msg.sender === 'student' ? 'student' : 'assistant',
-    text: msg.content.slice(0, 1200),
-  }));
-
-  const historyLines =
-    bounded.length > 0
-      ? bounded.map((m) => `${m.role === 'student' ? 'Student' : 'Assistant'}: ${m.text}`).join('\n')
-      : '(New conversation)';
-
-  return [
-    `[SAFETY_PRECHECK_NOTE]: ${ruleSafetyHint}`,
-    '',
-    '[RECENT_CONVERSATION_CONTEXT]',
-    historyLines,
-    '',
-    '[CURRENT_STUDENT_MESSAGE]',
-    currentMessage,
-  ].join('\n');
-}
-
-function extractJsonObject(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const start = trimmed.indexOf('{');
-    const end = trimmed.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1));
+  const steps = obj?.steps || [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (Array.isArray(step?.content)) {
+      const joined = step.content
+        .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text as string)
+        .join('');
+      if (joined.trim()) return joined;
     }
-    throw new Error('Model returned non-JSON payload');
+    if (typeof step?.text === 'string' && step.text.trim()) return step.text;
+    if (typeof step?.content === 'string' && step.content.trim()) return step.content;
   }
+  const outputs = obj?.outputs || [];
+  for (let i = outputs.length - 1; i >= 0; i--) {
+    const out = outputs[i];
+    if (out?.type === 'text' && typeof out.text === 'string') {
+      return out.text;
+    }
+  }
+  return '';
+}
+
+function classifyGeminiError(err: unknown): GeminiServiceError {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('429') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('resource_exhausted')
+  ) {
+    return new GeminiServiceError('Gemini API rate limit or quota exceeded.', 429, true);
+  }
+  if (lower.includes('timeout') || lower.includes('timed out')) {
+    return new GeminiServiceError('Gemini API timed out.', 504, false);
+  }
+  return new GeminiServiceError('Gemini API service temporarily unavailable.', 503, false);
+}
+
+function buildConversationInput(
+  recentHistory: DecryptedChatMessage[],
+  latestMessage: string,
+  extraGuidance?: string
+): string {
+  const historyLines: string[] = [];
+  for (const msg of recentHistory.slice(-10)) {
+    if (msg.sender === 'system') continue;
+    const roleLabel = msg.sender === 'student' ? 'STUDENT' : 'ASSISTANT';
+    historyLines.push(`[${roleLabel}]: ${msg.content.slice(0, 1200)}`);
+  }
+
+  const sections: string[] = [];
+  if (extraGuidance) {
+    sections.push(`[INTERNAL CONTEXT — DO NOT REPEAT VERBATIM]\n${extraGuidance}`);
+  }
+  if (historyLines.length > 0) {
+    sections.push(`[RECENT CONVERSATION HISTORY]\n${historyLines.join('\n')}`);
+  }
+  sections.push(`[LATEST STUDENT MESSAGE]\n${latestMessage}`);
+  return sections.join('\n\n');
 }
 
 export async function generateMentalHealthReply(params: {
@@ -176,215 +197,166 @@ export async function generateMentalHealthReply(params: {
   preferredLanguage: MHLanguage;
   recentHistory: DecryptedChatMessage[];
   availableResources: WellnessResource[];
-  ruleSafetyHint: string;
+  classification?: StructuredClassificationResult | null;
+  ruleSafetyHint?: string;
 }): Promise<AssistantStructuredResponse> {
-  const ai = getGeminiClient();
-  const modelsToTry = getModelFallbackOrder();
-  const systemInstruction = buildMentalHealthSystemInstruction({
-    preferredLanguage: params.preferredLanguage,
-    availableResources: params.availableResources,
-  });
-
-  const input = buildDeidentifiedTranscript(
+  const ai = getAiClient();
+  const systemInstruction = buildMentalHealthSystemInstruction(
+    params.preferredLanguage,
+    params.availableResources,
+    params.classification
+  );
+  const input = buildConversationInput(
     params.recentHistory,
     params.message,
     params.ruleSafetyHint
   );
 
-  let lastError: unknown = null;
+  const models = Array.from(
+    new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL])
+  );
+  let lastErr: GeminiServiceError | null = null;
 
-  for (const model of modelsToTry) {
+  for (const model of models) {
     try {
-      // Interactions API with store: false so sensitive student messages are NOT stored on Google servers.
       const interaction = await withTimeout(
         ai.interactions.create({
           model,
-          system_instruction: systemInstruction,
           input,
-          store: false,
-          ...(model === 'gemini-helium'
-            ? { generation_config: { thinking_level: 'minimal' as const } }
-            : {}),
+          system_instruction: systemInstruction,
           response_format: {
             type: 'text',
             mime_type: 'application/json',
             schema: RESPONSE_JSON_SCHEMA,
-          },
+          } as unknown as Record<string, unknown>,
+          generation_config: buildChatGenerationConfig(model),
+          store: false,
         }),
-        NON_STREAM_TIMEOUT_MS,
-        `Gemini JSON (${model})`
+        MODEL_CALL_TIMEOUT_MS,
+        `Timeout calling ${model}`
       );
 
-      const rawText = interaction.output_text;
-      if (!rawText || !rawText.trim()) {
-        throw new GeminiServiceError('AI service returned an empty response.', 502);
+      const rawText = extractTextFromInteraction(interaction);
+      if (!rawText.trim()) {
+        throw new Error('Empty response from Gemini model');
       }
 
-      const parsedJson = extractJsonObject(rawText);
+      const cleaned = rawText
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '');
+
+      const parsedJson = JSON.parse(cleaned);
       const validated = assistantModelOutputSchema.safeParse(parsedJson);
       if (!validated.success) {
-        throw new GeminiServiceError('AI service returned an invalid structured response.', 502);
+        throw new Error('Model response failed schema validation');
       }
 
       return {
         ...validated.data,
-        reply: validated.data.reply.trim(),
+        classificationResult: params.classification ?? undefined,
       };
-    } catch (err: unknown) {
-      lastError = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(`[MentalHealth Gemini JSON Error (${model})]:`, errMsg);
+    } catch (err) {
+      lastErr = classifyGeminiError(err);
     }
   }
 
-  if (lastError instanceof GeminiServiceError) {
-    throw lastError;
-  }
-  const errMsg = lastError instanceof Error ? lastError.message : String(lastError || '');
-  const isQuota =
-    errMsg.includes('429') ||
-    errMsg.includes('RESOURCE_EXHAUSTED') ||
-    errMsg.toLowerCase().includes('quota');
-  throw new GeminiServiceError(
-    isQuota
-      ? 'AI support is temporarily busy due to API rate limits.'
-      : 'AI support service is temporarily unavailable.',
-    isQuota ? 429 : 503,
-    isQuota
-  );
-}
-
-async function* streamWithModel(
-  ai: GoogleGenAI,
-  model: string,
-  systemInstruction: string,
-  input: string
-): AsyncGenerator<string, void, unknown> {
-  const stream = await withTimeout(
-    ai.interactions.create({
-      model,
-      system_instruction: systemInstruction,
-      input,
-      store: false,
-      stream: true,
-      ...(model === 'gemini-helium'
-        ? { generation_config: { thinking_level: 'minimal' as const } }
-        : {}),
-    }),
-    FIRST_CHUNK_TIMEOUT_MS,
-    `Gemini stream open (${model})`
-  );
-
-  const iterator = (stream as AsyncIterable<Record<string, unknown>>)[Symbol.asyncIterator]();
-  let yieldedAny = false;
-  let completedOutputText = '';
-
-  try {
-    while (true) {
-      const nextChunk = await withTimeout(
-        iterator.next(),
-        yieldedAny ? CHUNK_IDLE_TIMEOUT_MS : FIRST_CHUNK_TIMEOUT_MS,
-        `Gemini stream chunk (${model})`
-      );
-      if (nextChunk.done) break;
-
-      const chunk = nextChunk.value;
-      const eventType = chunk?.event_type;
-      if (eventType === 'step.delta' || eventType === 'content.delta') {
-        const delta = chunk.delta as { type?: string; text?: string } | undefined;
-        if (delta?.type === 'text' && typeof delta.text === 'string' && delta.text.length > 0) {
-          yieldedAny = true;
-          yield delta.text;
-        }
-      } else if (eventType === 'interaction.completed') {
-        const interactionObj = chunk.interaction as { output_text?: string } | undefined;
-        if (typeof interactionObj?.output_text === 'string' && interactionObj.output_text.trim()) {
-          completedOutputText = interactionObj.output_text;
-        }
-      }
-    }
-  } finally {
-    if (typeof iterator.return === 'function') {
-      void Promise.resolve(iterator.return()).catch(() => {});
-    }
-  }
-
-  if (!yieldedAny && completedOutputText) {
-    yield completedOutputText;
-  }
+  throw lastErr ?? new GeminiServiceError('AI support service is temporarily unavailable.', 503);
 }
 
 export async function* streamMentalHealthReply(params: {
   message: string;
   preferredLanguage: MHLanguage;
   recentHistory: DecryptedChatMessage[];
-  ruleRoute: 'initial_support' | 'professional_referral' | 'crisis_response';
+  ruleRoute: SafetyRoute;
   requiresClarification: boolean;
-  ruleSafetyHint: string;
+  classification?: StructuredClassificationResult | null;
+  ruleSafetyHint?: string;
 }): AsyncGenerator<string, void, unknown> {
-  const ai = getGeminiClient();
-  const modelsToTry = getModelFallbackOrder();
-
-  const systemInstruction = buildStreamingMentalHealthSystemInstruction({
-    preferredLanguage: params.preferredLanguage,
-    ruleRoute: params.ruleRoute,
-    requiresClarification: params.requiresClarification,
-  });
-
-  // Compact bounded history (last 8 messages) to keep latency snappy and private
-  const bounded = params.recentHistory.slice(-8).map((msg) => ({
-    role: msg.sender === 'student' ? 'Student' : 'Assistant',
-    text: msg.content.slice(0, 900),
-  }));
-
-  const historyLines =
-    bounded.length > 0
-      ? bounded.map((m) => `${m.role}: ${m.text}`).join('\n')
-      : '(New conversation)';
-
-  const input = [
-    `[SAFETY_PRECHECK]: ${params.ruleSafetyHint}`,
-    '',
-    '[RECENT_CONTEXT]',
-    historyLines,
-    '',
-    '[STUDENT_MESSAGE]',
+  const ai = getAiClient();
+  const systemInstruction = buildStreamingMentalHealthSystemInstruction(
+    params.preferredLanguage,
+    params.ruleRoute,
+    params.requiresClarification,
+    params.classification
+  );
+  const input = buildConversationInput(
+    params.recentHistory,
     params.message,
-  ].join('\n');
+    params.ruleSafetyHint
+  );
 
-  let lastError: unknown = null;
+  const streamModels = Array.from(new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite']));
+  let lastErr: GeminiServiceError | null = null;
 
-  for (const model of modelsToTry) {
-    let emitted = false;
+  for (const model of streamModels) {
+    let emittedAny = false;
     try {
-      for await (const delta of streamWithModel(ai, model, systemInstruction, input)) {
-        emitted = true;
-        yield delta;
+      const stream = await withTimeout(
+        ai.interactions.create({
+          model,
+          input,
+          system_instruction: systemInstruction,
+          stream: true,
+          generation_config: buildChatGenerationConfig(model),
+          store: false,
+        }),
+        STREAM_INIT_TIMEOUT_MS,
+        `Stream init timeout calling ${model}`
+      );
+
+      for await (const chunk of stream) {
+        const evt = chunk as {
+          event_type?: string;
+          delta?: { type?: string; text?: string };
+        };
+        if (
+          (evt.event_type === 'step.delta' || evt.event_type === 'content.delta') &&
+          evt.delta?.type === 'text' &&
+          evt.delta.text
+        ) {
+          emittedAny = true;
+          yield evt.delta.text;
+        }
       }
-      if (emitted) return;
-    } catch (err: unknown) {
-      lastError = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(`[MentalHealth Gemini Stream Error (${model})]:`, errMsg);
-      if (emitted) {
-        // Already streamed partial tokens to the student; stop gracefully
+
+      if (emittedAny) {
         return;
       }
-      // Try next fallback model if available
+      throw new Error(`Empty stream from ${model}`);
+    } catch (err) {
+      lastErr = classifyGeminiError(err);
+      if (emittedAny) {
+        return;
+      }
     }
   }
 
-  if (lastError instanceof GeminiServiceError) throw lastError;
-  const errMsg = lastError instanceof Error ? lastError.message : String(lastError || '');
-  const isQuota =
-    errMsg.includes('429') ||
-    errMsg.includes('RESOURCE_EXHAUSTED') ||
-    errMsg.toLowerCase().includes('quota');
-  throw new GeminiServiceError(
-    isQuota
-      ? 'AI support is temporarily busy due to API rate limits.'
-      : 'AI support service is temporarily unavailable.',
-    isQuota ? 429 : 503,
-    isQuota
-  );
+  // Fast non-streaming recovery on gemini-3.5-flash-lite before trying secondary fallback model
+  const recoveryModels = Array.from(new Set(['gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL]));
+  for (const model of recoveryModels) {
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input,
+          system_instruction: systemInstruction,
+          generation_config: buildChatGenerationConfig(model),
+          store: false,
+        }),
+        MODEL_CALL_TIMEOUT_MS,
+        `Non-stream fallback timeout calling ${model}`
+      );
+      const text = extractTextFromInteraction(interaction).trim();
+      if (text) {
+        yield text;
+        return;
+      }
+    } catch (err) {
+      lastErr = classifyGeminiError(err);
+    }
+  }
+
+  throw lastErr ?? new GeminiServiceError('AI support service is temporarily unavailable.', 503);
 }

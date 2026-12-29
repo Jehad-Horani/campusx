@@ -188,3 +188,63 @@ export const assistantModelOutputSchema = z.object({
   outOfScopeRedirect: z.boolean().default(false),
   shortNeutralTitle: z.string().max(80).optional(),
 });
+
+export const assessmentDimensionsSchema = z.object({
+  emotionalDistressSeverity: z.enum(['none', 'mild', 'moderate', 'severe', 'extreme']),
+  durationAndPersistence: z.enum([
+    'acute_single_moment',
+    'days',
+    'weeks_plus',
+    'chronic_recurring',
+    'unknown',
+  ]),
+  academicPerformanceImpact: z.enum(['none', 'mild', 'significant', 'severe', 'unknown']),
+  dailyFunctioningImpact: z.enum(['none', 'mild', 'significant', 'severe', 'unknown']),
+  sleepEatingDisturbances: z.enum(['none', 'mild', 'persistent_severe', 'unknown']),
+  socialWithdrawalIsolation: z.enum(['none', 'mild', 'severe', 'unknown']),
+  previousProfessionalSupport: z.enum([
+    'none_disclosed',
+    'past_support',
+    'current_support',
+    'relapse_or_stopped',
+  ]),
+  immediateSafetyConcerns: z.enum([
+    'none',
+    'ambiguous_possible_risk',
+    'credible_immediate_danger',
+  ]),
+  studentSelfPerception: z.enum([
+    'coping_seeking_vent',
+    'feeling_overwhelmed',
+    'feeling_stuck_or_unable_to_cope',
+    'hopeless_or_unsafe',
+    'unknown',
+  ]),
+  explicitProfessionalRequest: z.boolean(),
+});
+
+export const structuredClassificationSchema = z.object({
+  classification: z.enum(['initial_support', 'professional_referral', 'crisis_response']),
+  confidence: z.number().min(0).max(1),
+  language: z.enum(['ar', 'en']),
+  risk_indicators: z.array(z.string().max(200)).max(12).default([]),
+  supporting_evidence: z.array(z.string().max(260)).max(12).default([]),
+  missing_information: z.array(z.string().max(200)).max(10).default([]),
+  recommended_action: z.string().min(3).max(400),
+  requires_follow_up: z.boolean(),
+  safety_override: z.boolean(),
+  requires_clarification: z.boolean().default(false),
+  signal_category: z
+    .enum([
+      'self_harm_signal',
+      'suicidal_ideation_signal',
+      'acute_distress_signal',
+      'harm_to_others_signal',
+      'abuse_or_unsafe_environment',
+      'ambiguous_needs_clarification',
+    ])
+    .nullable()
+    .default(null),
+  out_of_scope: z.boolean().default(false),
+  dimensions: assessmentDimensionsSchema,
+});

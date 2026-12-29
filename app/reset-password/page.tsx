@@ -120,17 +120,19 @@ function ResetPasswordContent() {
     <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex flex-col justify-between p-4 sm:p-8">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-2 border-b border-[#E2E8F0] pb-4">
         <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="bg-[#0D1628] px-3 py-1.5 rounded-xl flex items-center">
+          <div className="w-9 h-9 rounded-xl overflow-hidden ring-1 ring-[#0F172A]/10 shadow-xs shrink-0">
             <Image
-              src="/assets/aistudio/LOGO_bc48159f.png"
+              src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
               alt="CampusX Logo"
-              width={106}
-              height={28}
-              className="h-6 w-auto object-contain"
+              width={72}
+              height={72}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
               priority
             />
           </div>
-          <span className="text-xs font-semibold text-[#64748B]">ASU</span>
+          <span className="text-sm font-bold text-[#0F172A] tracking-tight">CampusX</span>
+          <span className="text-xs font-semibold text-[#64748B]">· ASU</span>
         </Link>
 
         <Link

@@ -373,8 +373,16 @@ export function AdminDashboardView() {
         <main className="w-full max-w-md mx-auto my-8">
           <div className="rounded-2xl bg-white border border-[#E2E8F0] p-6 sm:p-8 shadow-sm space-y-6">
             <div className="text-center space-y-2.5">
-              <div className="w-12 h-12 rounded-2xl bg-[#0284C7] flex items-center justify-center mx-auto text-white">
-                <ShieldCheck className="w-6 h-6" />
+              <div className="w-14 h-14 rounded-2xl overflow-hidden ring-1 ring-[#0F172A]/10 shadow-md mx-auto">
+                <Image
+                  src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+                  alt="CampusX Logo"
+                  width={112}
+                  height={112}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                  priority
+                />
               </div>
               <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">
                 Admin Console Sign In
@@ -476,13 +484,15 @@ export function AdminDashboardView() {
         {/* Top Admin Header */}
         <header className="p-5 sm:p-6 rounded-2xl bg-white border border-[#E2E8F0] text-[#0F172A] flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="h-10 px-3 rounded-xl bg-[#0D1628] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-xl overflow-hidden ring-1 ring-[#0F172A]/10 shadow-xs shrink-0">
               <Image
-                src="/assets/aistudio/LOGO_bc48159f.png"
+                src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
                 alt="CampusX"
-                width={108}
-                height={30}
-                className="h-6 w-auto object-contain"
+                width={96}
+                height={96}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+                priority
               />
             </div>
             <div>

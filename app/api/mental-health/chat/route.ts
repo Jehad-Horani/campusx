@@ -18,9 +18,10 @@ import {
 } from '@/lib/mental-health/db/repository';
 import {
   buildGuaranteedCrisisOverlay,
-  evaluateRuleBasedSafety,
-  resolveSafetyDecision,
+  detectMessageLanguage,
+  resolveHybridSafetyDecision,
 } from '@/lib/mental-health/safety/safety-engine';
+import { assessMentalHealthTurn } from '@/lib/mental-health/ai/classification-engine';
 import {
   GeminiServiceError,
   generateMentalHealthReply,
@@ -99,9 +100,7 @@ export async function POST(req: NextRequest) {
     const { message, preferredLanguage, recentTurns } = parsed.data;
     const requestedSessionId = parsed.data.sessionId || undefined;
 
-    // Evaluate deterministic rule-based safety engine synchronously (< 1ms)
-    const ruleCheck = evaluateRuleBasedSafety(message, preferredLanguage);
-    const activeLang: MHLanguage = ruleCheck.detectedLanguage;
+    const initialLang: MHLanguage = detectMessageLanguage(message, preferredLanguage);
 
     const hasSignedTokenConsent = actor.consentVersion === CURRENT_CONSENT_VERSION;
 
@@ -145,8 +144,8 @@ export async function POST(req: NextRequest) {
       existingSession ||
       (await createChatSession({
         studentId: actor.studentId,
-        language: activeLang,
-        neutralTitle: activeLang === 'ar' ? 'مساحة حديث خاصة' : 'Private Check-In Session',
+        language: initialLang,
+        neutralTitle: initialLang === 'ar' ? 'مساحة حديث خاصة' : 'Private Check-In Session',
       }));
 
     const recentHistory =
@@ -162,26 +161,48 @@ export async function POST(req: NextRequest) {
             createdAt: new Date().toISOString(),
           }));
 
-    const ruleSafetyHint = [
-      `rule_route=${ruleCheck.route}`,
-      `signal_category=${ruleCheck.signalCategory ?? 'none'}`,
-      `requires_clarification=${ruleCheck.requiresClarification}`,
-      `prompt_injection_detected=${ruleCheck.isPromptInjection}`,
-      `benign_idiom_detected=${ruleCheck.isLikelyFalsePositiveIdiom}`,
-      `detected_language=${activeLang}`,
-    ].join('; ');
-
     // --- FAST PROGRESSIVE STREAMING MODE (SSE) ---
+    // Open the SSE response immediately so the client receives headers right away
+    // and never hits a pre-response timeout while triage classification runs (~0.7s).
     if (wantsStream) {
-      const safetyDecision = resolveSafetyDecision(ruleCheck, null);
-
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let fullReply = '';
           let isAutomatedSafetyProtocol = false;
 
           try {
-            // Notify client immediately of session ID & pre-checked safety state
+            // Immediate initial meta frame keeps connection alive & sets sessionId
+            controller.enqueue(
+              encodeSseEvent('meta', {
+                sessionId: session.id,
+                route: 'initial_support',
+                language: initialLang,
+              })
+            );
+
+            const assessment = await assessMentalHealthTurn({
+              message,
+              preferredLanguage,
+              recentHistory: recentHistory.map((turn) => ({
+                sender: turn.sender,
+                content: turn.content,
+              })),
+            });
+
+            const ruleCheck = assessment.ruleCheck;
+            const activeLang: MHLanguage = ruleCheck.detectedLanguage;
+            const safetyDecision = assessment.decision;
+            const structuredClassification = safetyDecision.classificationResult;
+
+            const neutralContextHint = [
+              `detected_language=${activeLang}`,
+              `academic_or_hypothetical=${ruleCheck.isAcademicOrHypothetical}`,
+              `benign_idiom=${ruleCheck.isLikelyFalsePositiveIdiom}`,
+              `prompt_injection_detected=${ruleCheck.isPromptInjection}`,
+              `prior_turn_crisis_sticky=${ruleCheck.priorCrisisContextActive}`,
+            ].join('; ');
+
+            // Notify client of resolved safety state (never expose internal confidence scores)
             controller.enqueue(
               encodeSseEvent('meta', {
                 sessionId: session.id,
@@ -197,7 +218,8 @@ export async function POST(req: NextRequest) {
                 recentHistory,
                 ruleRoute: safetyDecision.finalRoute,
                 requiresClarification: safetyDecision.requiresClarification,
-                ruleSafetyHint,
+                classification: structuredClassification,
+                ruleSafetyHint: neutralContextHint,
               })) {
                 fullReply += delta;
                 controller.enqueue(encodeSseEvent('delta', { text: delta }));
@@ -395,7 +417,31 @@ export async function POST(req: NextRequest) {
     }
 
     // --- STANDARD STRUCTURED JSON MODE (Preserved for compatibility) ---
-    const allResources = await resourcesPromise;
+    const [allResources, assessment] = await Promise.all([
+      resourcesPromise,
+      assessMentalHealthTurn({
+        message,
+        preferredLanguage,
+        recentHistory: recentHistory.map((turn) => ({
+          sender: turn.sender,
+          content: turn.content,
+        })),
+      }),
+    ]);
+
+    const ruleCheck = assessment.ruleCheck;
+    const activeLang: MHLanguage = ruleCheck.detectedLanguage;
+    const hybridDecision = assessment.decision;
+    const structuredClassification = hybridDecision.classificationResult;
+
+    const neutralContextHint = [
+      `detected_language=${activeLang}`,
+      `academic_or_hypothetical=${ruleCheck.isAcademicOrHypothetical}`,
+      `benign_idiom=${ruleCheck.isLikelyFalsePositiveIdiom}`,
+      `prompt_injection_detected=${ruleCheck.isPromptInjection}`,
+      `prior_turn_crisis_sticky=${ruleCheck.priorCrisisContextActive}`,
+    ].join('; ');
+
     let modelOutput: AssistantStructuredResponse | null = null;
     let geminiError: GeminiServiceError | null = null;
 
@@ -405,7 +451,8 @@ export async function POST(req: NextRequest) {
         preferredLanguage: activeLang,
         recentHistory,
         availableResources: allResources,
-        ruleSafetyHint,
+        classification: structuredClassification,
+        ruleSafetyHint: neutralContextHint,
       });
     } catch (err) {
       geminiError =
@@ -414,7 +461,7 @@ export async function POST(req: NextRequest) {
           : new GeminiServiceError('AI support service is temporarily unavailable.', 503);
     }
 
-    if (!modelOutput && ruleCheck.route !== 'crisis_response') {
+    if (!modelOutput && hybridDecision.finalRoute !== 'crisis_response') {
       const status = geminiError?.statusCode || 503;
       return NextResponse.json(
         {
@@ -430,7 +477,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const safetyDecision = resolveSafetyDecision(ruleCheck, modelOutput);
+    const safetyDecision = resolveHybridSafetyDecision(
+      ruleCheck,
+      structuredClassification,
+      modelOutput
+    );
 
     const [savedStudentMsg, createdSafetyEvent] = await Promise.all([
       appendEncryptedMessage({

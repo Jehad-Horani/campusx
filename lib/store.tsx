@@ -369,8 +369,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const options: NotificationOptions = {
       body,
-      icon: '/assets/aistudio/LOGO_bc48159f.png',
-      badge: '/assets/aistudio/LOGO_bc48159f.png',
+      icon: '/campusx-icon.png',
+      badge: '/campusx-icon.png',
       tag: title,
     };
 

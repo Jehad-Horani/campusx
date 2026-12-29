@@ -37,16 +37,20 @@ export function Navbar() {
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={() => setActiveView('dashboard')}
-          className="lg:hidden flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#0F1F38] shrink-0 focus-visible:outline-none cursor-pointer"
+          className="lg:hidden flex items-center gap-2 shrink-0 focus-visible:outline-none cursor-pointer"
+          aria-label="CampusX Home"
         >
-          <Image
-            src="/assets/aistudio/LOGO_bc48159f.png"
-            alt="CampusX Logo"
-            width={92}
-            height={24}
-            className="h-5 w-auto object-contain"
-            priority
-          />
+          <div className="w-9 h-9 rounded-xl overflow-hidden ring-1 ring-[#0F172A]/10 shadow-xs shrink-0">
+            <Image
+              src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+              alt="CampusX Logo"
+              width={72}
+              height={72}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+              priority
+            />
+          </div>
         </button>
 
         <h1 className="text-sm sm:text-[15px] font-semibold text-[#0F172A] truncate">

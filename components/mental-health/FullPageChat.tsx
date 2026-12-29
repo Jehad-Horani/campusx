@@ -135,7 +135,7 @@ export function FullPageChat({
       idleTimer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, 30_000);
+      }, 45_000);
     };
 
     resetIdleTimer();

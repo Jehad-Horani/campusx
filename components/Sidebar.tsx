@@ -64,19 +64,27 @@ export function Sidebar() {
       <div className="flex flex-col min-h-0 flex-1">
         <button
           onClick={() => setActiveView('dashboard')}
-          className="px-2 pb-5 mb-6 border-b border-white/10 flex flex-col items-start gap-1 text-start cursor-pointer focus-visible:outline-none"
+          className="px-2 pb-5 mb-6 border-b border-white/10 flex items-center gap-3 text-start cursor-pointer focus-visible:outline-none group"
         >
-          <Image
-            src="/assets/aistudio/LOGO_bc48159f.png"
-            alt="CampusX Logo"
-            width={132}
-            height={36}
-            className="h-8 w-auto object-contain"
-            priority
-          />
-          <span className="text-[11px] text-[#7C8EA6] font-medium">
-            Applied Science Private University
-          </span>
+          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/15 shadow-sm">
+            <Image
+              src="/assets/aistudio/CampusX_Logo_8K_7deff48f.png"
+              alt="CampusX Logo"
+              width={88}
+              height={88}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+              priority
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold text-white tracking-tight leading-tight">
+              CampusX
+            </div>
+            <div className="text-[11px] text-[#7C8EA6] font-medium leading-tight mt-0.5 truncate">
+              Applied Science Private Univ.
+            </div>
+          </div>
         </button>
 
         <div className="overflow-y-auto flex-1 pr-1">
