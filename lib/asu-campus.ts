@@ -203,8 +203,16 @@ export interface DecodedRoom {
   floorLabelEn: string;
   roomNumber: string;
   summaryEn: string;
+  summaryAr: string;
+  normalizedCode: string;
+  isOnlineTeams: boolean;
+  hasArabicChars: boolean;
+  errorEn?: string;
+  errorAr?: string;
   isValid: boolean;
 }
+
+const ARABIC_CHAR_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
 const FLOOR_LABELS_EN: Record<string, string> = {
   B: 'Basement Floor (B)',
@@ -217,6 +225,28 @@ const FLOOR_LABELS_EN: Record<string, string> = {
   '5': '5th Floor',
 };
 
+const FLOOR_LABELS_AR: Record<string, string> = {
+  B: 'الطابق التسوية (B)',
+  G: 'الطابق الأرضي (G)',
+  '0': 'الطابق الأرضي',
+  '1': 'الطابق الأول',
+  '2': 'الطابق الثاني',
+  '3': 'الطابق الثالث',
+  '4': 'الطابق الرابع',
+  '5': 'الطابق الخامس',
+};
+
+export function containsArabicCharacters(input: string): boolean {
+  return ARABIC_CHAR_REGEX.test(input || '');
+}
+
+export function isOnlineTeamsRoom(input: string): boolean {
+  const raw = (input || '').trim();
+  if (!raw || containsArabicCharacters(raw)) return false;
+  const cleaned = raw.toUpperCase().replace(/\s+/g, '').replace(/^(ROOM|HALL|LAB)/i, '');
+  return /^0{1,3}$/.test(cleaned);
+}
+
 export function findAsuBuilding(code: string): AsuBuilding | undefined {
   const clean = code.trim().toUpperCase();
   if (clean === 'GB' || clean === 'G/B' || clean === 'G') {
@@ -225,79 +255,280 @@ export function findAsuBuilding(code: string): AsuBuilding | undefined {
   return ASU_BUILDINGS.find((b) => b.code.toUpperCase() === clean);
 }
 
+const ARABIC_ROOM_ERROR_EN =
+  'Arabic room names are not allowed. Use official ASU English room codes (e.g. 7106, 1B12, G/B01) or 0 for Microsoft Teams online.';
+const ARABIC_ROOM_ERROR_AR =
+  'يُمنع إدخال أسماء القاعات باللغة العربية. أدخل رمز قاعة معتمد من الجامعة بالإنجليزية فقط (مثل 7106 أو 1B12) أو 0 للمحاضرة الأونلاين على Microsoft Teams.';
+
+const INVALID_ROOM_ERROR_EN =
+  'Invalid ASU classroom code. Only official ASU buildings (1–10, 14, 21, G/B) with valid floor (B, G, 0–5) and room (01–99) are accepted, or 0 for Online (Microsoft Teams).';
+const INVALID_ROOM_ERROR_AR =
+  'رمز القاعة غير صحيح أو غير موجود في بيانات الجامعة المعتمدة. أدخل قاعة رسمية من مباني الجامعة (1–10، 14، 21، G/B) أو 0 للمحاضرة الأونلاين على Microsoft Teams.';
+
 /**
- * Decodes ASU classroom codes such as:
+ * Strictly validates & decodes official ASU classroom codes:
+ * - "0" -> Online Lecture on Microsoft Teams
  * - "7106" -> Building 7 (Faculty of Nursing), 1st Floor, Room 06
  * - "1B12" -> Building 1 (Faculty of IT), Basement (B), Room 12
  * - "14203" -> Building 14 (Faculty of Allied Medical Sciences), 2nd Floor, Room 03
  * - "21105" -> Building 21 (Faculty of Dentistry), 1st Floor, Room 05
- * - "G/B12" or "GB12" -> Clinics Building (G/B), Room 12
+ * - "G/B01" or "GB102" -> Clinics Building (G/B), Ground/1st Floor, Room 01/02
+ * Rejects Arabic characters and any non-existent building/floor/room codes.
  */
 export function decodeAsuClassroom(input: string): DecodedRoom {
   const raw = (input || '').trim();
-  const normalized = raw.toUpperCase().replace(/\s+/g, '').replace(/^(ROOM|HALL|LAB)/i, '');
 
-  if (normalized.startsWith('G/B') || normalized.startsWith('GB')) {
-    const bld = findAsuBuilding('G/B')!;
-    const rest = normalized.replace(/^G\/?B-?/, '');
-    const floorChar = rest.length >= 3 ? rest[0] : 'G';
-    const roomNum = rest.length >= 3 ? rest.slice(1) : rest || '01';
-    const floorLabelEn = FLOOR_LABELS_EN[floorChar] || `Floor ${floorChar}`;
+  if (!raw) {
+    return {
+      raw: '',
+      buildingCode: '—',
+      buildingNameEn: '',
+      floorCode: '—',
+      floorLabelEn: '',
+      roomNumber: '—',
+      summaryEn: '',
+      summaryAr: '',
+      normalizedCode: '',
+      isOnlineTeams: false,
+      hasArabicChars: false,
+      errorEn: INVALID_ROOM_ERROR_EN,
+      errorAr: INVALID_ROOM_ERROR_AR,
+      isValid: false,
+    };
+  }
+
+  if (containsArabicCharacters(raw)) {
     return {
       raw,
-      buildingCode: bld.code,
-      buildingNameEn: bld.nameEn,
-      floorCode: floorChar,
-      floorLabelEn,
-      roomNumber: roomNum,
-      summaryEn: `Bldg ${bld.code} (${bld.nameEn}) · ${floorLabelEn} · Room ${roomNum}`,
+      buildingCode: '—',
+      buildingNameEn: '',
+      floorCode: '—',
+      floorLabelEn: '',
+      roomNumber: '—',
+      summaryEn: '',
+      summaryAr: '',
+      normalizedCode: '',
+      isOnlineTeams: false,
+      hasArabicChars: true,
+      errorEn: ARABIC_ROOM_ERROR_EN,
+      errorAr: ARABIC_ROOM_ERROR_AR,
+      isValid: false,
+    };
+  }
+
+  if (isOnlineTeamsRoom(raw)) {
+    return {
+      raw: '0',
+      buildingCode: 'TEAMS',
+      buildingNameEn: 'Microsoft Teams (Online)',
+      floorCode: 'ONLINE',
+      floorLabelEn: 'Online Lecture',
+      roomNumber: '0',
+      summaryEn: 'Online Lecture · Microsoft Teams',
+      summaryAr: 'محاضرة أونلاين · Microsoft Teams',
+      normalizedCode: '0',
+      isOnlineTeams: true,
+      hasArabicChars: false,
       isValid: true,
     };
   }
 
-  const compact = normalized.replace(/-/g, '');
-  let buildingCode = '';
-  let remainder = '';
+  // Only English ASCII letters, digits, slash, hyphen, and spaces are permitted
+  if (!/^[A-Za-z0-9/\-\s]+$/.test(raw)) {
+    return {
+      raw,
+      buildingCode: '—',
+      buildingNameEn: '',
+      floorCode: '—',
+      floorLabelEn: '',
+      roomNumber: '—',
+      summaryEn: '',
+      summaryAr: '',
+      normalizedCode: '',
+      isOnlineTeams: false,
+      hasArabicChars: false,
+      errorEn: INVALID_ROOM_ERROR_EN,
+      errorAr: INVALID_ROOM_ERROR_AR,
+      isValid: false,
+    };
+  }
 
-  const twoDigitPrefixes = ['21', '14', '10'];
-  for (const prefix of twoDigitPrefixes) {
-    if (compact.startsWith(prefix) && compact.length >= 4) {
-      buildingCode = prefix;
-      remainder = compact.slice(prefix.length);
-      break;
+  const normalized = raw.toUpperCase().replace(/\s+/g, '').replace(/^(ROOM|HALL|LAB)/i, '');
+
+  // Clinics / Building G/B: accepts G/B01, GB12, G/B102, GBB05
+  const gbMatch = normalized.match(/^(?:G\/B|GB)-?(?:([BG0-5])(\d{2})|(\d{2}))$/);
+  if (gbMatch) {
+    const bld = findAsuBuilding('G/B')!;
+    const floorChar = gbMatch[1] || 'G';
+    const roomNum = gbMatch[2] || gbMatch[3];
+    if (roomNum !== '00' && FLOOR_LABELS_EN[floorChar]) {
+      const floorLabelEn = FLOOR_LABELS_EN[floorChar];
+      const floorLabelAr = FLOOR_LABELS_AR[floorChar] || floorLabelEn;
+      const normalizedCode = gbMatch[1] ? `G/B${floorChar}${roomNum}` : `G/B${roomNum}`;
+      return {
+        raw: normalizedCode,
+        buildingCode: bld.code,
+        buildingNameEn: bld.nameEn,
+        floorCode: floorChar,
+        floorLabelEn,
+        roomNumber: roomNum,
+        summaryEn: `Bldg ${bld.code} (${bld.nameEn}) · ${floorLabelEn} · Room ${roomNum}`,
+        summaryAr: `مبنى ${bld.code} (${bld.nameEn}) · ${floorLabelAr} · قاعة ${roomNum}`,
+        normalizedCode,
+        isOnlineTeams: false,
+        hasArabicChars: false,
+        isValid: true,
+      };
     }
   }
 
-  if (!buildingCode && /^[1-9]/.test(compact) && compact.length >= 3) {
-    buildingCode = compact[0];
-    remainder = compact.slice(1);
+  const compact = normalized.replace(/-/g, '');
+
+  // Official two-digit ASU buildings: 10, 14, 21 + valid floor (B, G, 0-5) + room 01-99
+  const twoDigitMatch = compact.match(/^(21|14|10)([BG0-5])(\d{2})$/);
+  if (twoDigitMatch) {
+    const [, buildingCode, floorChar, roomNum] = twoDigitMatch;
+    const building = findAsuBuilding(buildingCode);
+    if (building && roomNum !== '00' && FLOOR_LABELS_EN[floorChar]) {
+      const floorLabelEn = FLOOR_LABELS_EN[floorChar];
+      const floorLabelAr = FLOOR_LABELS_AR[floorChar] || floorLabelEn;
+      return {
+        raw: compact,
+        buildingCode: building.code,
+        buildingNameEn: building.nameEn,
+        floorCode: floorChar,
+        floorLabelEn,
+        roomNumber: roomNum,
+        summaryEn: `Bldg ${building.code} (${building.nameEn}) · ${floorLabelEn} · Room ${roomNum}`,
+        summaryAr: `مبنى ${building.code} (${building.nameEn}) · ${floorLabelAr} · قاعة ${roomNum}`,
+        normalizedCode: compact,
+        isOnlineTeams: false,
+        hasArabicChars: false,
+        isValid: true,
+      };
+    }
   }
 
-  const building = buildingCode ? findAsuBuilding(buildingCode) : undefined;
-  if (building && remainder.length >= 2) {
-    const floorChar = remainder[0];
-    const roomNum = remainder.slice(1);
-    const floorLabelEn = FLOOR_LABELS_EN[floorChar] || `Floor ${floorChar}`;
-    return {
-      raw,
-      buildingCode: building.code,
-      buildingNameEn: building.nameEn,
-      floorCode: floorChar,
-      floorLabelEn,
-      roomNumber: roomNum,
-      summaryEn: `Bldg ${building.code} (${building.nameEn}) · ${floorLabelEn} · Room ${roomNum}`,
-      isValid: true,
-    };
+  // Official single-digit ASU buildings: 1-9 + valid floor (B, G, 0-5) + room 01-99
+  const singleDigitMatch = compact.match(/^([1-9])([BG0-5])(\d{2})$/);
+  if (singleDigitMatch) {
+    const [, buildingCode, floorChar, roomNum] = singleDigitMatch;
+    const building = findAsuBuilding(buildingCode);
+    if (building && roomNum !== '00' && FLOOR_LABELS_EN[floorChar]) {
+      const floorLabelEn = FLOOR_LABELS_EN[floorChar];
+      const floorLabelAr = FLOOR_LABELS_AR[floorChar] || floorLabelEn;
+      return {
+        raw: compact,
+        buildingCode: building.code,
+        buildingNameEn: building.nameEn,
+        floorCode: floorChar,
+        floorLabelEn,
+        roomNumber: roomNum,
+        summaryEn: `Bldg ${building.code} (${building.nameEn}) · ${floorLabelEn} · Room ${roomNum}`,
+        summaryAr: `مبنى ${building.code} (${building.nameEn}) · ${floorLabelAr} · قاعة ${roomNum}`,
+        normalizedCode: compact,
+        isOnlineTeams: false,
+        hasArabicChars: false,
+        isValid: true,
+      };
+    }
   }
 
   return {
     raw,
     buildingCode: '—',
-    buildingNameEn: 'ASU Campus',
+    buildingNameEn: '',
     floorCode: '—',
     floorLabelEn: '',
-    roomNumber: raw || '—',
-    summaryEn: raw || 'Not specified',
+    roomNumber: '—',
+    summaryEn: '',
+    summaryAr: '',
+    normalizedCode: '',
+    isOnlineTeams: false,
+    hasArabicChars: false,
+    errorEn: INVALID_ROOM_ERROR_EN,
+    errorAr: INVALID_ROOM_ERROR_AR,
+    isValid: false,
+  };
+}
+
+export interface RoomValidationResult {
+  valid: boolean;
+  normalized: string;
+  isOnlineTeams: boolean;
+  hasArabicChars: boolean;
+  errorEn?: string;
+  errorAr?: string;
+  decoded: DecodedRoom;
+}
+
+export function validateAsuRoom(
+  input: string,
+  options?: { allowOnlineZero?: boolean }
+): RoomValidationResult {
+  const allowOnlineZero = options?.allowOnlineZero ?? true;
+  const decoded = decodeAsuClassroom(input);
+
+  if (!decoded.isValid) {
+    return {
+      valid: false,
+      normalized: '',
+      isOnlineTeams: false,
+      hasArabicChars: decoded.hasArabicChars,
+      errorEn: decoded.errorEn || INVALID_ROOM_ERROR_EN,
+      errorAr: decoded.errorAr || INVALID_ROOM_ERROR_AR,
+      decoded,
+    };
+  }
+
+  if (decoded.isOnlineTeams && !allowOnlineZero) {
+    return {
+      valid: false,
+      normalized: '',
+      isOnlineTeams: true,
+      hasArabicChars: false,
+      errorEn: 'Room 0 is reserved for online Microsoft Teams lectures. Please enter a physical ASU room code (e.g. 7106, 1B12).',
+      errorAr: 'الرمز 0 مخصص للمحاضرات الأونلاين على Microsoft Teams. يرجى إدخال رمز قاعة فعلية داخل الجامعة (مثل 7106 أو 1B12).',
+      decoded: { ...decoded, isValid: false },
+    };
+  }
+
+  return {
+    valid: true,
+    normalized: decoded.normalizedCode,
+    isOnlineTeams: decoded.isOnlineTeams,
+    hasArabicChars: false,
+    decoded,
+  };
+}
+
+export function formatClassroomDisplay(input: string): {
+  label: string;
+  sublabel: string;
+  isOnlineTeams: boolean;
+  isValid: boolean;
+} {
+  const decoded = decodeAsuClassroom(input);
+  if (decoded.isOnlineTeams) {
+    return {
+      label: 'Online · Microsoft Teams',
+      sublabel: 'Microsoft Teams (Online Lecture)',
+      isOnlineTeams: true,
+      isValid: true,
+    };
+  }
+  if (decoded.isValid) {
+    return {
+      label: `Room ${decoded.normalizedCode}`,
+      sublabel: `${decoded.buildingNameEn} · ${decoded.floorLabelEn}`,
+      isOnlineTeams: false,
+      isValid: true,
+    };
+  }
+  return {
+    label: 'Unverified Location',
+    sublabel: '',
+    isOnlineTeams: false,
     isValid: false,
   };
 }

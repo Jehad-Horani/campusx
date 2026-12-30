@@ -88,7 +88,7 @@ function writeCachedSignedToken(sid: string, signedToken: string | null): void {
 }
 
 export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModuleProps) {
-  const { student, isAuthenticated, isAuthReady } = useStore();
+  const { student, isAuthenticated, isAuthReady, pushNotification } = useStore();
 
   const [language, setLanguage] = useState<MHLanguage>('ar');
   const [activeTab, setActiveTab] = useState<SubTab>('overview');
@@ -319,6 +319,17 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
         setProfile(data.profile);
         setCheckInNote('');
         setCheckInSavedBanner(true);
+        pushNotification({
+          title: language === 'ar' ? 'تم حفظ تسجيل حالتك اليومية' : 'Daily Check-In Saved',
+          message:
+            language === 'ar'
+              ? `تم تسجيل حالتك (${MOOD_LABELS[selectedMood].ar}) بسرية تامة.`
+              : `Your mood (${MOOD_LABELS[selectedMood].en}) was recorded privately.`,
+          category: 'system',
+          targetView: 'mental-health',
+          severity: 'success',
+          playChime: false,
+        });
         setTimeout(() => setCheckInSavedBanner(false), 3000);
       }
     } finally {
@@ -687,6 +698,19 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
           crisisResources={crisisResources}
           onSubmitted={async () => {
             await refreshSupportAndAppointments(token);
+            pushNotification({
+              title:
+                language === 'ar'
+                  ? 'تم إرسال طلب التواصل مع المرشد'
+                  : 'Counseling Support Request Sent',
+              message:
+                language === 'ar'
+                  ? 'تم استلام طلبك بسرية تامة وسيقوم مرشد الجامعة بالتواصل معك.'
+                  : 'Your confidential support request was received by the university counseling unit.',
+              category: 'system',
+              targetView: 'mental-health',
+              severity: 'success',
+            });
           }}
         />
       )}

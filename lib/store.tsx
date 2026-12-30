@@ -139,6 +139,9 @@ interface StoreContextType {
   // Courses & Schedule (with auto-purge of expired quizzes/assignments)
   courses: Course[];
   addCourse: (course: Course) => Promise<{ ok: boolean; error?: string }>;
+  addCoursesBatch: (
+    newCourses: Course[]
+  ) => Promise<{ addedCount: number; skippedCount: number; conflicts: string[] }>;
   updateCourse: (courseId: string, updatedCourse: Course) => Promise<{ ok: boolean; error?: string }>;
   deleteCourse: (courseId: string) => Promise<void>;
   schedule: ScheduleItem[];
@@ -183,8 +186,19 @@ interface StoreContextType {
 
   // Notifications & Real Push Preferences
   notifications: NotificationItem[];
+  pushNotification: (input: {
+    title: string;
+    message: string;
+    category?: NotificationItem['category'];
+    targetView?: ActiveView;
+    severity?: NotificationItem['severity'];
+    playChime?: boolean;
+    showBanner?: boolean;
+    id?: string;
+  }) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
   notificationPrefs: NotificationPreferences;
   updateNotificationPrefs: (prefs: Partial<NotificationPreferences>) => void;
   requestNotificationPermission: () => Promise<void>;
@@ -198,7 +212,9 @@ interface StoreContextType {
   isNotificationDrawerOpen: boolean;
   setIsNotificationDrawerOpen: (open: boolean) => void;
   toastMessage: string | null;
-  showToast: (msg: string) => void;
+  toastSeverity: 'info' | 'success' | 'warning' | 'error';
+  showToast: (msg: string, severity?: 'info' | 'success' | 'warning' | 'error') => void;
+  clearToast: () => void;
   supabaseConnected: boolean;
 }
 
@@ -260,18 +276,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [walkingSpeed, setWalkingSpeed] = useState<'normal' | 'brisk'>('normal');
   const [campusWeather, setCampusWeather] = useState<CampusWeatherAlert>(INITIAL_CAMPUS_WEATHER);
 
-  // Notifications & Preferences
+  // Notifications & Preferences (in-app alerts active by default across all pages)
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
     walkingWarnings: true,
     examDeadlines: true,
-    inAppAlertsEnabled: false,
+    inAppAlertsEnabled: true,
     blockReason: 'none',
     permissionStatus: 'default',
   });
   const firedAlertsRef = useRef<Set<string>>(new Set());
   const lastFetchedCoursesKeyRef = useRef<string>('');
   const gpsWatchIdRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Network Status (Real browser online/offline detection)
   const [isOffline, setIsOffline] = useState<boolean>(false);
@@ -280,15 +297,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // UI states
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastSeverity, setToastSeverity] = useState<'info' | 'success' | 'warning' | 'error'>(
+    'success'
+  );
 
   const supabaseConnected = isSupabaseConfigured();
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
+  const clearToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
   }, []);
+
+  const showToast = useCallback(
+    (msg: string, severity: 'info' | 'success' | 'warning' | 'error' = 'success') => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setToastSeverity(severity);
+      setToastMessage(msg);
+      toastTimerRef.current = setTimeout(() => {
+        setToastMessage((prev) => (prev === msg ? null : prev));
+      }, severity === 'warning' || severity === 'error' ? 5500 : 3800);
+    },
+    []
+  );
 
   // Sync HTML dir with English LTR
   useEffect(() => {
@@ -392,6 +427,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const pushNotification = useCallback<StoreContextType['pushNotification']>(
+    (input) => {
+      const nowLabel = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const item: NotificationItem = {
+        id: input.id || `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: input.title,
+        message: input.message,
+        dateSent: nowLabel,
+        category: input.category || 'system',
+        isRead: false,
+        targetView: input.targetView,
+        severity: input.severity || 'info',
+      };
+
+      setNotifications((prev) => [item, ...prev.filter((n) => n.id !== item.id)].slice(0, 60));
+
+      if (input.showBanner !== false) {
+        const toastType =
+          input.severity === 'error'
+            ? 'error'
+            : input.severity === 'warning'
+            ? 'warning'
+            : input.severity === 'success'
+            ? 'success'
+            : 'info';
+        showToast(`${input.title} — ${input.message}`, toastType);
+      }
+      if (input.playChime !== false) {
+        playAlertChime();
+      }
+      void dispatchBrowserNotification(input.title, input.message);
+    },
+    [showToast, playAlertChime, dispatchBrowserNotification]
+  );
+
+  // Persist notifications per authenticated student across refreshes & routes
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated || !student.studentId) return;
+    try {
+      localStorage.setItem(
+        `campusx_notifications_v2_${student.studentId}`,
+        JSON.stringify(notifications.slice(0, 60))
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [isAuthenticated, student.studentId, notifications]);
+
   // Real Online / Offline Listener + Weather Sync
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -468,7 +554,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
 
-      // Load saved notification prefs
+      // Load saved notification prefs (in-app alerts always active by default)
       try {
         const savedPrefs = localStorage.getItem(PREFS_KEY);
         const browserPerm: NotificationPreferences['permissionStatus'] =
@@ -480,14 +566,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setNotificationPrefs({
             ...parsed,
             permissionStatus: browserPerm,
-            inAppAlertsEnabled: browserPerm === 'granted' ? true : Boolean(parsed.inAppAlertsEnabled),
+            inAppAlertsEnabled: true,
             blockReason: browserPerm === 'granted' ? 'none' : parsed.blockReason || 'none',
           });
         } else {
           setNotificationPrefs((prev) => ({
             ...prev,
             permissionStatus: browserPerm,
-            inAppAlertsEnabled: browserPerm === 'granted',
+            inAppAlertsEnabled: true,
           }));
         }
       } catch {
@@ -553,6 +639,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 if (Array.isArray(parsed.courses)) setCourses(parsed.courses);
                 if (Array.isArray(parsed.schedule)) setSchedule(parsed.schedule);
               }
+            }
+          }
+
+          const savedNotifsRaw = localStorage.getItem(
+            `campusx_notifications_v2_${parsedStudent.studentId}`
+          );
+          if (savedNotifsRaw) {
+            const parsedNotifs = JSON.parse(savedNotifsRaw);
+            if (Array.isArray(parsedNotifs) && parsedNotifs.length > 0) {
+              setNotifications(parsedNotifs as NotificationItem[]);
             }
           }
         }
@@ -1070,7 +1166,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { ok: false, error: payload.error || 'Could not update password.' };
       }
-      showToast('Password updated securely.');
+      pushNotification({
+        title: 'Password Updated',
+        message: 'Your CampusX student password was updated securely.',
+        category: 'system',
+        targetView: 'settings',
+        severity: 'success',
+        playChime: false,
+      });
       return { ok: true, message: payload.message || 'Your password has been updated.' };
     } catch {
       return { ok: false, error: 'Network error while updating password.' };
@@ -1132,7 +1235,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         })
         .eq('id', updated.studentId);
     }
-    showToast('Profile updated successfully.');
+    pushNotification({
+      title: 'Profile Updated',
+      message: 'Your academic profile details have been saved.',
+      category: 'system',
+      targetView: 'profile',
+      severity: 'success',
+      playChime: false,
+    });
   };
 
   const completeOnboarding = async (uploadedCourses: Course[]) => {
@@ -1185,7 +1295,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
 
     setActiveView('dashboard');
-    showToast('Schedule saved! Generating AI external course recommendations...');
+    pushNotification({
+      title: 'Schedule Activated',
+      message: `Saved ${uploadedCourses.length} courses. Lecture & walking reminders are now active.`,
+      category: 'academic',
+      targetView: 'courses',
+      severity: 'success',
+    });
     void refreshCourseRecommendations(uploadedCourses);
   };
 
@@ -1505,9 +1621,109 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    showToast(`Added ${course.courseName} to your schedule.`);
+    pushNotification({
+      title: 'Course Added',
+      message: `${course.courseName} (${course.classroom}) added to your weekly schedule.`,
+      category: 'academic',
+      targetView: 'courses',
+      severity: 'success',
+      playChime: false,
+    });
     void refreshCourseRecommendations(nextCourses);
     return { ok: true };
+  };
+
+  const addCoursesBatch: StoreContextType['addCoursesBatch'] = async (incomingCourses) => {
+    const workingCourses = [...courses];
+    const added: Course[] = [];
+    const conflicts: string[] = [];
+
+    for (const course of incomingCourses) {
+      const startMins = parseTimeToMinutes(course.startTime);
+      const endMins = parseTimeToMinutes(course.endTime);
+      if (startMins < 0 || endMins < 0 || endMins <= startMins) {
+        conflicts.push(`${course.courseName}: invalid time range`);
+        continue;
+      }
+
+      const duplicate = workingCourses.find(
+        (existing) =>
+          existing.courseName.trim().toLowerCase() === course.courseName.trim().toLowerCase() &&
+          existing.startTime === course.startTime &&
+          existing.endTime === course.endTime
+      );
+      if (duplicate) {
+        conflicts.push(`${course.courseName}: already in your schedule`);
+        continue;
+      }
+
+      const conflict = findCourseTimeConflict(course, workingCourses);
+      if (conflict) {
+        conflicts.push(
+          `${course.courseName}: overlaps with ${conflict.conflictingCourse} (${conflict.overlappingDays.join(', ')})`
+        );
+        continue;
+      }
+
+      workingCourses.unshift(course);
+      added.push(course);
+    }
+
+    if (added.length > 0) {
+      setCourses(workingCourses);
+      const newScheduleItems: ScheduleItem[] = added.map((c) => ({
+        scheduleId: `lec_${c.courseId}`,
+        courseId: c.courseId,
+        courseCode: c.courseCode,
+        title: c.courseName,
+        dayOfWeek: c.days.join('/'),
+        startTime: c.startTime,
+        endTime: c.endTime,
+        location: c.classroom,
+        building: c.building,
+        type: 'class',
+        status: 'upcoming',
+      }));
+      setSchedule((prev) => [...newScheduleItems, ...prev]);
+
+      const supabase = getSupabaseClient();
+      if (supabase && navigator.onLine && isAuthenticated) {
+        await supabase.from('student_courses').insert(
+          added.map((c) => ({
+            id: c.courseId,
+            student_id: student.studentId,
+            course_code: c.courseCode,
+            course_name: c.courseName,
+            credit_hours: c.creditHours,
+            instructor_name: c.instructorName,
+            classroom: c.classroom,
+            building: c.building,
+            days: c.days,
+            start_time: c.startTime,
+            end_time: c.endTime,
+            syllabus: c.syllabus || '',
+          }))
+        );
+      }
+
+      pushNotification({
+        title: `${added.length} Courses Imported Automatically`,
+        message:
+          conflicts.length > 0
+            ? `Added ${added.length} courses from your schedule photo (${conflicts.length} skipped due to conflicts/duplicates).`
+            : `All ${added.length} courses were extracted and added to your ASU schedule.`,
+        category: 'academic',
+        targetView: 'courses',
+        severity: 'success',
+      });
+      void refreshCourseRecommendations(workingCourses);
+    }
+
+    return {
+      addedCount: added.length,
+      skippedCount: conflicts.length,
+      conflicts,
+    };
   };
 
   const updateCourse: StoreContextType['updateCourse'] = async (courseId, updatedCourse) => {
@@ -1640,7 +1856,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         description: item.description || '',
       });
     }
-    showToast('Task added to schedule.');
+    pushNotification({
+      title: 'Task Scheduled',
+      message: `${item.title} added to your schedule (${item.date || item.dayOfWeek || 'Upcoming'}).`,
+      category: 'academic',
+      targetView: 'schedule',
+      severity: 'success',
+      playChime: false,
+    });
   };
 
   const deleteScheduleItem = async (id: string) => {
@@ -1679,7 +1902,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         submitted_by: student.studentId,
       });
     }
-    showToast('Event submitted to Admin for review & publishing.');
+    pushNotification({
+      title: 'Event Proposal Submitted',
+      message: `"${newEvent.title}" was sent to Admin for review & publishing.`,
+      category: 'community',
+      targetView: 'community',
+      severity: 'info',
+      playChime: false,
+    });
   };
 
   const approveEvent = async (eventId: string) => {
@@ -1689,10 +1919,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       status: 'approved',
     });
     if (!res.ok) return;
+    const approvedItem = events.find((e) => e.eventId === eventId);
     setEvents((prev) =>
       prev.map((e) => (e.eventId === eventId ? { ...e, status: 'approved' } : e))
     );
-    showToast('Event published to all students.');
+    pushNotification({
+      title: 'Community Event Published',
+      message: approvedItem
+        ? `"${approvedItem.title}" is now live in Community Hub.`
+        : 'Event published to all students.',
+      category: 'community',
+      targetView: 'community',
+      severity: 'success',
+    });
   };
 
   const rejectEvent = async (eventId: string) => {
@@ -1733,7 +1972,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
     if (!res.ok) return;
     setAnnouncements((prev) => [newAnc, ...prev]);
-    showToast('Announcement published to students.');
+    pushNotification({
+      title: `New Announcement: ${newAnc.title}`,
+      message: newAnc.content.slice(0, 140),
+      category: 'campus',
+      targetView: 'dashboard',
+      severity: 'info',
+    });
   };
 
   const deleteAnnouncement = async (id: string) => {
@@ -1776,7 +2021,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    showToast('Problem report submitted directly to Admin Console.');
+    pushNotification({
+      title: 'Problem Report Submitted',
+      message: `"${incidentData.title}" was forwarded to ${incidentData.assignedDepartment}.`,
+      category: 'campus',
+      targetView: 'campus-vision',
+      severity: 'success',
+    });
     return newId;
   };
 
@@ -1787,10 +2038,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       status,
     });
     if (!res.ok) return;
+    const item = campusIncidents.find((inc) => inc.incidentId === incidentId);
     setCampusIncidents((prev) =>
       prev.map((inc) => (inc.incidentId === incidentId ? { ...inc, status } : inc))
     );
-    showToast(`Report status updated to: ${status}`);
+    pushNotification({
+      title: `Report Status: ${status}`,
+      message: item
+        ? `Your report "${item.title}" is now marked as ${status}.`
+        : `Report status updated to: ${status}`,
+      category: 'campus',
+      targetView: 'campus-vision',
+      severity: 'info',
+    });
   };
 
   const deleteCampusIncident = async (incidentId: string) => {
@@ -2071,6 +2331,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     student.faculty,
     student.phoneNumber,
     dispatchBrowserNotification,
+    playAlertChime,
     showToast,
   ]);
 
@@ -2104,6 +2365,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     }
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  };
+
+  const clearNotifications = () => {
+    setNotifications([]);
+    if (student.studentId && typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(`campusx_notifications_v2_${student.studentId}`);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const t = translations.en;
@@ -2145,6 +2417,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         deleteCounselorAccountAdmin,
         courses,
         addCourse,
+        addCoursesBatch,
         updateCourse,
         deleteCourse,
         schedule,
@@ -2175,8 +2448,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         campusWeather,
         refreshCampusWeather,
         notifications,
+        pushNotification,
         markNotificationRead,
         markAllNotificationsRead,
+        clearNotifications,
         notificationPrefs,
         updateNotificationPrefs,
         requestNotificationPermission,
@@ -2186,7 +2461,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         isNotificationDrawerOpen,
         setIsNotificationDrawerOpen,
         toastMessage,
+        toastSeverity,
         showToast,
+        clearToast,
         supabaseConnected,
       }}
     >

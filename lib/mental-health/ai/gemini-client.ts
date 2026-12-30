@@ -15,18 +15,8 @@ import {
 
 const PRIMARY_CHAT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const FALLBACK_CHAT_MODEL = 'gemini-helium';
-const MODEL_CALL_TIMEOUT_MS = 20_000;
-const STREAM_INIT_TIMEOUT_MS = 20_000;
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
+const MODEL_CALL_TIMEOUT_MS = 16_000;
+const STREAM_INIT_TIMEOUT_MS = 14_000;
 
 let cachedAiClient: GoogleGenAI | null = null;
 
@@ -212,14 +202,16 @@ export async function generateMentalHealthReply(params: {
     params.ruleSafetyHint
   );
 
-  const models = Array.from(
-    new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL])
-  );
+  const models = Array.from(new Set([PRIMARY_CHAT_MODEL, FALLBACK_CHAT_MODEL]));
   let lastErr: GeminiServiceError | null = null;
 
   for (const model of models) {
     try {
-      const interaction = await withTimeout(
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error(`Timeout calling ${model}`)), MODEL_CALL_TIMEOUT_MS);
+      });
+
+      const interaction = await Promise.race([
         ai.interactions.create({
           model,
           input,
@@ -232,9 +224,8 @@ export async function generateMentalHealthReply(params: {
           generation_config: buildChatGenerationConfig(model),
           store: false,
         }),
-        MODEL_CALL_TIMEOUT_MS,
-        `Timeout calling ${model}`
-      );
+        timeoutPromise,
+      ]);
 
       const rawText = extractTextFromInteraction(interaction);
       if (!rawText.trim()) {
@@ -287,13 +278,19 @@ export async function* streamMentalHealthReply(params: {
     params.ruleSafetyHint
   );
 
-  const streamModels = Array.from(new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite']));
+  const models = Array.from(
+    new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL])
+  );
   let lastErr: GeminiServiceError | null = null;
 
-  for (const model of streamModels) {
+  for (const model of models) {
     let emittedAny = false;
     try {
-      const stream = await withTimeout(
+      const streamTimeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error(`Stream init timeout calling ${model}`)), STREAM_INIT_TIMEOUT_MS);
+      });
+
+      const stream = await Promise.race([
         ai.interactions.create({
           model,
           input,
@@ -302,9 +299,8 @@ export async function* streamMentalHealthReply(params: {
           generation_config: buildChatGenerationConfig(model),
           store: false,
         }),
-        STREAM_INIT_TIMEOUT_MS,
-        `Stream init timeout calling ${model}`
-      );
+        streamTimeoutPromise,
+      ]);
 
       for await (const chunk of stream) {
         const evt = chunk as {
@@ -327,35 +323,44 @@ export async function* streamMentalHealthReply(params: {
       throw new Error(`Empty stream from ${model}`);
     } catch (err) {
       lastErr = classifyGeminiError(err);
+      console.error('[CampusX MH Stream Error]', {
+        model,
+        statusCode: lastErr.statusCode,
+        isQuotaError: lastErr.isQuotaError,
+        reason: err instanceof Error ? err.message.slice(0, 180) : 'unknown',
+      });
       if (emittedAny) {
         return;
       }
     }
   }
 
-  // Fast non-streaming recovery on gemini-3.5-flash-lite before trying secondary fallback model
-  const recoveryModels = Array.from(new Set(['gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL]));
-  for (const model of recoveryModels) {
-    try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
-          model,
-          input,
-          system_instruction: systemInstruction,
-          generation_config: buildChatGenerationConfig(model),
-          store: false,
-        }),
-        MODEL_CALL_TIMEOUT_MS,
-        `Non-stream fallback timeout calling ${model}`
-      );
-      const text = extractTextFromInteraction(interaction).trim();
-      if (text) {
-        yield text;
-        return;
-      }
-    } catch (err) {
-      lastErr = classifyGeminiError(err);
+  // Final fast non-streaming fallback on gemini-3.5-flash-lite if SSE stream transport failed
+  try {
+    const fallbackTimeout = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('Non-stream fallback timeout')), MODEL_CALL_TIMEOUT_MS);
+    });
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input,
+        system_instruction: systemInstruction,
+        generation_config: buildChatGenerationConfig('gemini-3.5-flash-lite'),
+        store: false,
+      }),
+      fallbackTimeout,
+    ]);
+    const text = extractTextFromInteraction(interaction).trim();
+    if (text) {
+      yield text;
+      return;
     }
+  } catch (err) {
+    lastErr = classifyGeminiError(err);
+    console.error('[CampusX MH Non-Stream Fallback Error]', {
+      statusCode: lastErr.statusCode,
+      reason: err instanceof Error ? err.message.slice(0, 180) : 'unknown',
+    });
   }
 
   throw lastErr ?? new GeminiServiceError('AI support service is temporarily unavailable.', 503);

@@ -77,8 +77,6 @@ export function CampusModeView() {
     requestLocationAccess,
     simulatedLocation,
     setSimulatedLocation,
-    walkingSpeed,
-    setWalkingSpeed,
     campusWeather,
     refreshCampusWeather,
     t,
@@ -136,14 +134,14 @@ export function CampusModeView() {
     userCoordinates,
     originBuilding.code,
     selectedBuilding.code,
-    walkingSpeed
+    'normal'
   );
 
   const nextClassWalkInfo = estimateWalkingMinutesToBuilding(
     userCoordinates,
     originBuilding.code,
     targetBldCode,
-    walkingSpeed
+    'normal'
   );
 
   const filteredBuildings = useMemo(() => {
@@ -207,33 +205,6 @@ export function CampusModeView() {
             )}
           </div>
           <p className="text-sm text-[#64748B] mt-0.5">{t.campusMode.subtitle}</p>
-        </div>
-
-        {/* Walking Pace Toggle */}
-        <div className="flex items-center gap-1 bg-[#E9EEF5] p-1 rounded-xl text-xs self-start sm:self-auto">
-          <span className="text-[#64748B] font-medium px-2.5">Pace</span>
-          <button
-            type="button"
-            onClick={() => setWalkingSpeed('normal')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-              walkingSpeed === 'normal'
-                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
-            }`}
-          >
-            Normal
-          </button>
-          <button
-            type="button"
-            onClick={() => setWalkingSpeed('brisk')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-              walkingSpeed === 'brisk'
-                ? 'bg-white text-[#0F172A] font-semibold shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
-            }`}
-          >
-            Brisk
-          </button>
         </div>
       </header>
 

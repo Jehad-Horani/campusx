@@ -5,8 +5,6 @@ import { useStore } from '@/lib/store';
 import { Navbar } from '@/components/Navbar';
 import { Sidebar } from '@/components/Sidebar';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
-import { NotificationDrawer } from '@/components/NotificationDrawer';
-import { ToastNotification } from '@/components/ToastNotification';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { StudentDashboardView } from '@/components/views/StudentDashboardView';
 import { CampusModeView } from '@/components/views/CampusModeView';
@@ -116,8 +114,6 @@ export default function CampusXApp() {
       </div>
 
       <MobileBottomNav />
-      <NotificationDrawer />
-      <ToastNotification />
     </div>
   );
 }

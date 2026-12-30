@@ -175,6 +175,18 @@ export interface NotificationItem {
   dateSent: string;
   category: 'academic' | 'campus' | 'community' | 'system';
   isRead: boolean;
+  targetView?:
+    | 'dashboard'
+    | 'campus-mode'
+    | 'recommended-courses'
+    | 'schedule'
+    | 'courses'
+    | 'community'
+    | 'campus-vision'
+    | 'mental-health'
+    | 'settings'
+    | 'profile';
+  severity?: 'info' | 'success' | 'warning' | 'error';
 }
 
 export interface NotificationPreferences {

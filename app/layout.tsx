@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { StoreProvider } from '@/lib/store';
+import { NotificationDrawer } from '@/components/NotificationDrawer';
+import { ToastNotification } from '@/components/ToastNotification';
 
 export const viewport: Viewport = {
   themeColor: '#F4F6F9',
@@ -32,7 +34,11 @@ export default function RootLayout({
         suppressHydrationWarning
         className="font-sans bg-[#F4F6F9] text-[#0F172A] antialiased min-h-screen"
       >
-        <StoreProvider>{children}</StoreProvider>
+        <StoreProvider>
+          {children}
+          <NotificationDrawer />
+          <ToastNotification />
+        </StoreProvider>
       </body>
     </html>
   );

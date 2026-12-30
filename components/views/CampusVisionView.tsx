@@ -20,7 +20,9 @@ import {
   X,
   Video,
   Aperture,
+  ShieldAlert,
 } from 'lucide-react';
+import { checkTextModeration } from '@/lib/security/content-moderation';
 
 const CATEGORIES: IncidentCategory[] = [
   'Maintenance',
@@ -40,6 +42,7 @@ export default function CampusVisionView() {
     submitCampusIncident,
     student,
     showToast,
+    pushNotification,
   } = useStore();
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -52,6 +55,7 @@ export default function CampusVisionView() {
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [inappropriateWarning, setInappropriateWarning] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [title, setTitle] = useState('');
@@ -180,6 +184,7 @@ export default function CampusVisionView() {
 
     setIsAnalyzingImage(true);
     setAnalysisError(null);
+    setInappropriateWarning(null);
     setAiClassification(undefined);
 
     try {
@@ -195,11 +200,29 @@ export default function CampusVisionView() {
       });
 
       const data = await res.json().catch(() => null);
+      if (data?.inappropriateContent) {
+        const warnText = `${data.errorAr || ''} ${data.error || ''}`.trim();
+        setImagePreviewUrl(null);
+        setAiClassification(undefined);
+        setInappropriateWarning(warnText);
+        pushNotification({
+          title: 'تنبيه محتوى غير لائق / Inappropriate Image Warning',
+          message:
+            data.errorAr ||
+            data.error ||
+            'The uploaded image contains inappropriate content and was blocked.',
+          category: 'campus',
+          targetView: 'campus-vision',
+          severity: 'error',
+        });
+        return;
+      }
+
       if (!res.ok || !data || data.error) {
         const msg =
           data?.error || 'Could not analyze the image right now. You can enter the details manually.';
         setAnalysisError(msg);
-        showToast(msg);
+        showToast(msg, 'warning');
         return;
       }
 
@@ -236,7 +259,21 @@ export default function CampusVisionView() {
     if (isSubmitting || isAnalyzingImage) return;
 
     if (!title.trim() || !description.trim()) {
-      showToast('Please enter issue title and description.');
+      showToast('Please enter issue title and description.', 'warning');
+      return;
+    }
+
+    const textCheck = checkTextModeration(`${title} ${description}`, { preserveDistress: false });
+    if (textCheck.flagged) {
+      const warn = `${textCheck.warningAr} ${textCheck.warningEn}`;
+      setInappropriateWarning(warn);
+      pushNotification({
+        title: 'تنبيه محتوى غير لائق / Inappropriate Content Warning',
+        message: textCheck.warningAr,
+        category: 'campus',
+        targetView: 'campus-vision',
+        severity: 'error',
+      });
       return;
     }
 
@@ -413,6 +450,16 @@ export default function CampusVisionView() {
                     <span className="text-xs font-bold text-[#0F172A]">Upload Image</span>
                     <span className="text-[10px] text-[#64748B]">From Gallery</span>
                   </button>
+                </div>
+              )}
+
+              {inappropriateWarning && !isAnalyzingImage && (
+                <div className="p-4 rounded-xl bg-[#FFF1F2] border-2 border-[#FECDD3] text-[#9F1239] space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <ShieldAlert className="w-4 h-4 shrink-0 text-[#BE123C]" />
+                    <span>Warning: Inappropriate Content Blocked · تنبيه محتوى غير لائق</span>
+                  </div>
+                  <p className="text-xs leading-relaxed">{inappropriateWarning}</p>
                 </div>
               )}
 

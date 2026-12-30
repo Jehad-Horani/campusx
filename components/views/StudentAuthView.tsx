@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Image from 'next/image';
 import { useStore } from '@/lib/store';
 import { ASU_BUILDINGS } from '@/lib/asu-campus';
@@ -24,12 +24,16 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  ShieldAlert,
+  IdCard,
+  Upload,
 } from 'lucide-react';
 
 type AuthMode = 'login' | 'signup' | 'forgot';
 
 export function StudentAuthView() {
-  const { loginStudent, registerStudent, requestPasswordReset } = useStore();
+  const { loginStudent, registerStudent, requestPasswordReset, pushNotification, showToast } =
+    useStore();
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -61,6 +65,137 @@ export function StudentAuthView() {
   const [major, setMajor] = useState('');
   const [academicYear, setAcademicYear] = useState(1);
   const [signupPassword, setSignupPassword] = useState('');
+
+  // University ID Card OCR state
+  const idCardInputRef = useRef<HTMLInputElement | null>(null);
+  const [isScanningId, setIsScanningId] = useState(false);
+  const [idCardPreview, setIdCardPreview] = useState<string | null>(null);
+  const [idScanSuccess, setIdScanSuccess] = useState<string | null>(null);
+  const [idInappropriateWarning, setIdInappropriateWarning] = useState<string | null>(null);
+
+  const handleUniversityIdUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please select a valid image file (JPG, PNG, or WEBP) of your university ID card.');
+      return;
+    }
+
+    setErrorMsg(null);
+    setIdScanSuccess(null);
+    setIdInappropriateWarning(null);
+    setIsScanningId(true);
+
+    try {
+      const compressed = await new Promise<{ dataUrl: string; mimeType: string }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read ID image.'));
+        reader.onload = () => {
+          const img = new window.Image();
+          img.onerror = () =>
+            resolve({ dataUrl: String(reader.result), mimeType: file.type || 'image/jpeg' });
+          img.onload = () => {
+            const MAX_DIM = 1400;
+            let { width, height } = img;
+            if (width > MAX_DIM || height > MAX_DIM) {
+              const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve({ dataUrl: String(reader.result), mimeType: file.type || 'image/jpeg' });
+              return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.88), mimeType: 'image/jpeg' });
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+
+      setIdCardPreview(compressed.dataUrl);
+
+      const res = await fetch('/api/ai/parse-student-id', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: compressed.dataUrl,
+          mimeType: compressed.mimeType,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (data?.inappropriateContent) {
+        setIdCardPreview(null);
+        const warnText = `${data.errorAr || ''} ${data.error || ''}`.trim();
+        setIdInappropriateWarning(warnText);
+        pushNotification({
+          title: 'تنبيه محتوى غير لائق / Inappropriate Image Warning',
+          message:
+            data.errorAr ||
+            data.error ||
+            'The uploaded image was blocked due to inappropriate content.',
+          category: 'system',
+          severity: 'error',
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        const msg = data?.error || 'Could not read university ID card. Please fill fields manually.';
+        setErrorMsg(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+
+      const extracted = data?.extracted || {};
+      const filledFields: string[] = [];
+      if (extracted.fullName) {
+        setFullName(extracted.fullName);
+        filledFields.push('Full Name');
+      }
+      if (extracted.universityId) {
+        setUniversityId(extracted.universityId);
+        filledFields.push('University ID');
+      }
+      if (extracted.email) {
+        setEmail(extracted.email);
+        filledFields.push('Email');
+      }
+      if (extracted.faculty && academicFaculties.some((b) => b.nameEn === extracted.faculty)) {
+        setFaculty(extracted.faculty);
+        filledFields.push('Faculty');
+      }
+      if (extracted.major) {
+        setMajor(extracted.major);
+        filledFields.push('Major');
+      }
+      if (typeof extracted.academicYear === 'number' && extracted.academicYear >= 1 && extracted.academicYear <= 5) {
+        setAcademicYear(extracted.academicYear);
+        filledFields.push('Academic Year');
+      }
+
+      if (filledFields.length > 0) {
+        const msg = `Auto-filled from your University ID: ${filledFields.join(', ')}. Please review and set your password.`;
+        setIdScanSuccess(msg);
+        showToast('University ID scanned and form fields auto-filled!', 'success');
+      } else {
+        setErrorMsg(
+          'Could not detect clear student information on this photo. Please try a clearer photo of your University ID or enter details manually.'
+        );
+      }
+    } catch {
+      setErrorMsg('Failed to scan the university ID card. Please try again or fill manually.');
+    } finally {
+      setIsScanningId(false);
+      if (idCardInputRef.current) idCardInputRef.current.value = '';
+    }
+  };
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -628,6 +763,78 @@ export function StudentAuthView() {
 
           {mode === 'signup' && (
             <form onSubmit={handleSignup} className="space-y-3.5 text-xs">
+              {/* University ID Auto-Fill Card */}
+              <div className="p-3.5 rounded-xl bg-[#F0F9FF]/70 border border-[#BAE6FD] space-y-2.5">
+                <input
+                  ref={idCardInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleUniversityIdUpload}
+                  className="hidden"
+                />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-white border border-[#BAE6FD] text-[#0284C7] flex items-center justify-center shrink-0">
+                      <IdCard className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#0F172A]">
+                        Scan University ID Card · قراءة الهوية الجامعية
+                      </div>
+                      <div className="text-[11px] text-[#475569]">
+                        Upload your ASU student ID to auto-fill your registration details.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isScanningId}
+                    onClick={() => idCardInputRef.current?.click()}
+                    className="h-9 px-3 rounded-lg bg-[#0F1F38] hover:bg-[#192F52] disabled:opacity-50 text-white font-semibold text-[11px] inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    {isScanningId ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Reading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Upload ID</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {idCardPreview && !idInappropriateWarning && (
+                  <div className="flex items-center gap-2.5 pt-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={idCardPreview}
+                      alt="University ID preview"
+                      className="w-12 h-8 rounded object-cover border border-[#BAE6FD] shrink-0"
+                    />
+                    <span className="text-[11px] text-[#0369A1] font-medium">
+                      {isScanningId ? 'Extracting student info...' : 'ID card image processed'}
+                    </span>
+                  </div>
+                )}
+
+                {idInappropriateWarning && (
+                  <div className="p-2.5 rounded-lg bg-[#FFF1F2] border border-[#FECDD3] text-[#9F1239] text-[11px] flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#BE123C]" />
+                    <span>{idInappropriateWarning}</span>
+                  </div>
+                )}
+
+                {idScanSuccess && (
+                  <div className="p-2.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[11px] flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{idScanSuccess}</span>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-medium text-[#334155] block mb-1">Full Name</label>

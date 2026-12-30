@@ -28,7 +28,9 @@ import {
   Lock,
   Pencil,
   X,
+  Bell,
 } from 'lucide-react';
+import { SchedulePhotoImporter } from '@/components/SchedulePhotoImporter';
 
 const DAYS_LIST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 
@@ -49,7 +51,15 @@ function pickBestEndTime(
 }
 
 export function ScheduleOnboardingView() {
-  const { student, completeOnboarding, logoutStudent, showToast } = useStore();
+  const {
+    student,
+    completeOnboarding,
+    logoutStudent,
+    showToast,
+    notifications,
+    setIsNotificationDrawerOpen,
+  } = useStore();
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const [draftCourses, setDraftCourses] = useState<Course[]>([]);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
@@ -284,14 +294,50 @@ export function ScheduleOnboardingView() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={logoutStudent}
-            className="h-10 px-4 rounded-xl bg-white hover:bg-[#F8FAFC] border border-[#E5EAF1] text-xs font-medium text-[#0F172A] inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5 text-[#64748B]" />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+            <SchedulePhotoImporter
+              compact
+              existingCourses={draftCourses}
+              onImportCourses={(selected) => {
+                const nextList = [...draftCourses];
+                let addedCount = 0;
+                for (const c of selected) {
+                  const conflict = findCourseTimeConflict(c, nextList);
+                  if (!conflict) {
+                    nextList.push(c);
+                    addedCount += 1;
+                  }
+                }
+                setDraftCourses(nextList);
+                if (addedCount > 0) {
+                  showToast(`Imported ${addedCount} courses from your schedule photo!`, 'success');
+                } else {
+                  showToast('Selected courses conflicted with existing ones in your list.', 'warning');
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setIsNotificationDrawerOpen(true)}
+              aria-label="Open notifications"
+              className="relative h-10 w-10 rounded-xl bg-white hover:bg-[#F8FAFC] border border-[#E5EAF1] text-[#334155] inline-flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Bell className="w-4 h-4 text-[#0284C7]" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#0284C7] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={logoutStudent}
+              className="h-10 px-4 rounded-xl bg-white hover:bg-[#F8FAFC] border border-[#E5EAF1] text-xs font-medium text-[#0F172A] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5 text-[#64748B]" />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

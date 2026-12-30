@@ -292,9 +292,8 @@ async function runSingleClassifierModel(
   input: string,
   timeoutMs: number
 ): Promise<StructuredClassificationResult | null> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Classifier timeout on ${model}`)), timeoutMs);
+    setTimeout(() => reject(new Error(`Classifier timeout on ${model}`)), timeoutMs);
   });
 
   // Per Gemini Interactions API rules: do not pass temperature to gemini-helium / gemini-4-*
@@ -320,9 +319,7 @@ async function runSingleClassifierModel(
       store: false,
     }),
     timeoutPromise,
-  ]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
+  ]);
 
   const rawText = extractTextFromInteraction(interaction);
   if (!rawText.trim()) return null;

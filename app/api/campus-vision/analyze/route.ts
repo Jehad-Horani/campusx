@@ -1,16 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ai } from '@/lib/gemini';
+import {
+  extractValidatedImageBase64,
+  INAPPROPRIATE_IMAGE_WARNING_AR,
+  INAPPROPRIATE_IMAGE_WARNING_EN,
+} from '@/lib/security/content-moderation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
-const VISION_TIMEOUT_MS = 12_000;
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const VISION_TIMEOUT_MS = 14_000;
 
 const ANALYSIS_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
+    inappropriateContent: {
+      type: 'boolean',
+      description:
+        'True ONLY if the uploaded image contains nudity, sexual/NSFW content, graphic violence, hate symbols, offensive gestures, or abusive/inappropriate material.',
+    },
+    inappropriateReason: {
+      type: 'string',
+      description: 'Brief neutral reason if inappropriateContent is true; otherwise empty string.',
+    },
     detectedObject: {
       type: 'string',
       description: 'Concise 3-7 word identification of the damaged object, equipment, or campus issue.',
@@ -41,6 +54,7 @@ const ANALYSIS_RESPONSE_SCHEMA = {
     },
   },
   required: [
+    'inappropriateContent',
     'detectedObject',
     'category',
     'priority',
@@ -68,28 +82,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-function extractBase64AndMime(imageBase64: string, fallbackMime?: string): {
-  data: string;
-  mimeType: string;
-} {
-  let detectedMime = (fallbackMime || 'image/jpeg').toLowerCase().trim();
-  let cleanData = imageBase64.trim();
-
-  const dataUrlMatch = cleanData.match(/^data:([^;]+);base64,(.+)$/i);
-  if (dataUrlMatch) {
-    detectedMime = dataUrlMatch[1].toLowerCase().trim();
-    cleanData = dataUrlMatch[2].trim();
-  } else {
-    const commaIdx = cleanData.indexOf(',');
-    if (commaIdx !== -1 && cleanData.slice(0, commaIdx).includes('base64')) {
-      cleanData = cleanData.slice(commaIdx + 1).trim();
-    }
-  }
-
-  if (detectedMime === 'image/jpg') detectedMime = 'image/jpeg';
-  const safeMime = ALLOWED_MIME_TYPES.has(detectedMime) ? detectedMime : 'image/jpeg';
-  return { data: cleanData, mimeType: safeMime };
-}
 
 function parseJsonPayload(rawText: string): Record<string, unknown> {
   const trimmed = rawText.trim();
@@ -127,13 +119,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: cleanBase64, mimeType } = extractBase64AndMime(imageBase64, rawMimeType);
-    if (!cleanBase64 || cleanBase64.length < 32) {
-      return NextResponse.json({ error: 'Invalid or corrupted image payload.' }, { status: 400 });
+    const validated = extractValidatedImageBase64(imageBase64, rawMimeType);
+    if (!validated.ok) {
+      return NextResponse.json(
+        { error: validated.error, errorAr: validated.errorAr },
+        { status: 400 }
+      );
     }
+    const { data: cleanBase64, mimeType } = validated;
 
-    const systemInstruction = `You are the CampusX Intelligent Incident Vision Classifier for Applied Science Private University (ASU) in Amman, Jordan.
-Inspect the campus photograph carefully and diagnose any visible facility, equipment, maintenance, electrical, IT, cleaning, or safety problem.
+    const systemInstruction = `You are the CampusX Intelligent Incident Vision Classifier & Safety Moderator for Applied Science Private University (ASU) in Amman, Jordan.
+FIRST, check if the uploaded image contains any inappropriate, explicit/NSFW, nude, graphic violent, hateful, offensive gesture, or abusive content. If YES, set inappropriateContent=true and provide a brief neutral inappropriateReason.
+SECOND, if safe, inspect the campus photograph carefully and diagnose any visible facility, equipment, maintenance, electrical, IT, cleaning, or safety problem.
 If a classroom/room number or sign is visible (such as 7106, 1B12, etc.), extract it into detectedRoom; otherwise return "".
 If the image shows no obvious physical damage, clearly describe what is shown in the photo so the student can refine the report.
 Return ONLY valid JSON matching the requested schema.`;
@@ -177,6 +174,17 @@ Return ONLY valid JSON matching the requested schema.`;
         }
 
         const parsed = parseJsonPayload(rawText);
+        if (parsed.inappropriateContent === true) {
+          return NextResponse.json(
+            {
+              inappropriateContent: true,
+              error: INAPPROPRIATE_IMAGE_WARNING_EN,
+              errorAr: INAPPROPRIATE_IMAGE_WARNING_AR,
+            },
+            { status: 422 }
+          );
+        }
+
         return NextResponse.json({
           detectedObject:
             typeof parsed.detectedObject === 'string' && parsed.detectedObject.trim()

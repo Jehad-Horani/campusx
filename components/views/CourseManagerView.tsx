@@ -27,6 +27,7 @@ import {
   Lock,
   Pencil,
 } from 'lucide-react';
+import { SchedulePhotoImporter } from '@/components/SchedulePhotoImporter';
 
 const DAYS_OPTIONS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 
@@ -47,7 +48,8 @@ function pickBestEndTime(
 }
 
 export function CourseManagerView() {
-  const { courses, addCourse, updateCourse, deleteCourse, t } = useStore();
+  const { courses, addCourse, addCoursesBatch, updateCourse, deleteCourse, showToast, t } =
+    useStore();
 
   const [showModal, setShowModal] = useState(false);
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
@@ -329,14 +331,25 @@ export function CourseManagerView() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="h-10 px-4 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Course</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <SchedulePhotoImporter
+            existingCourses={courses}
+            onImportCourses={async (selected) => {
+              const res = await addCoursesBatch(selected);
+              if (res.addedCount === 0 && res.conflicts.length > 0) {
+                showToast(`No courses added: ${res.conflicts[0]}`, 'warning');
+              }
+            }}
+          />
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="h-10 px-4 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Course</span>
+          </button>
+        </div>
       </header>
 
       <section className="space-y-4">
@@ -345,16 +358,24 @@ export function CourseManagerView() {
             <BookOpen className="w-7 h-7 text-[#94A3B8] mx-auto" />
             <div className="text-sm font-medium text-[#0F172A]">No courses added yet</div>
             <p className="text-xs text-[#64748B] max-w-sm mx-auto">
-              Add your classes to see rooms and walking times automatically.
+              Add your classes manually or upload a photo of your ASU schedule to import them automatically.
             </p>
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="px-4 h-9 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add First Course</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <SchedulePhotoImporter
+                existingCourses={courses}
+                onImportCourses={async (selected) => {
+                  await addCoursesBatch(selected);
+                }}
+              />
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="px-4 h-10 rounded-xl bg-[#0F1F38] hover:bg-[#192F52] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add First Course</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -33,6 +33,7 @@ import {
   MHLanguage,
   WellnessResource,
 } from '@/lib/mental-health/types';
+import { checkTextModeration } from '@/lib/security/content-moderation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,9 +54,18 @@ async function getCachedResources(): Promise<WellnessResource[]> {
 function sanitizeNeutralTitle(candidate: string | undefined, lang: MHLanguage): string {
   const fallback = lang === 'ar' ? 'جلسة حديث خاصة' : 'Private Check-In';
   if (!candidate) return fallback;
-  const banned = /انتحار|قتل|اذى|موت|suicid|kill|harm|die|crisis|abuse/i;
+  const banned = /انتحار|قتل|اذى|أذى|موت|suicid|kill|harm|die|crisis|abuse/i;
   if (banned.test(candidate)) return fallback;
-  return candidate.trim().slice(0, 60) || fallback;
+  const cleaned = candidate.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > 48 ? `${cleaned.slice(0, 48).trim()}...` : cleaned;
+}
+
+function deriveNeutralSessionTitle(firstMessage: string, lang: MHLanguage, route: string): string {
+  if (route === 'crisis_response') {
+    return lang === 'ar' ? 'جلسة دعم خاصة' : 'Private Support Session';
+  }
+  return sanitizeNeutralTitle(firstMessage, lang);
 }
 
 function encodeSseEvent(event: string, data: unknown): Uint8Array {
@@ -99,6 +109,28 @@ export async function POST(req: NextRequest) {
 
     const { message, preferredLanguage, recentTurns } = parsed.data;
     const requestedSessionId = parsed.data.sessionId || undefined;
+
+    // Content moderation check (preserveDistress=true ensures genuine crisis/distress is NEVER blocked)
+    const moderation = checkTextModeration(message, { preserveDistress: true });
+    if (moderation.flagged) {
+      void recordAuditLog({
+        actorRole: 'student',
+        actorId: actor.studentId,
+        action: 'inappropriate_content_blocked',
+        resourceType: 'chat_sessions',
+        metadata: { category: moderation.category || 'profanity' },
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          inappropriateContent: true,
+          category: moderation.category,
+          error: moderation.warningEn,
+          errorAr: moderation.warningAr,
+        },
+        { status: 422 }
+      );
+    }
 
     const initialLang: MHLanguage = detectMessageLanguage(message, preferredLanguage);
 
@@ -328,10 +360,15 @@ export async function POST(req: NextRequest) {
               },
             });
 
+            const nextNeutralTitle =
+              session.messageCount === 0
+                ? deriveNeutralSessionTitle(message, activeLang, safetyDecision.finalRoute)
+                : session.neutralTitle;
+
             // Non-blocking session meta & audit logs
             const auditTasks: Promise<unknown>[] = [
               updateSessionMeta(session.id, actor.studentId, {
-                neutralTitle: session.neutralTitle,
+                neutralTitle: nextNeutralTitle,
                 lastRoute: safetyDecision.finalRoute,
                 messageCount: session.messageCount + 2,
                 lastMessageAt: savedAssistantMsg.createdAt,
@@ -374,6 +411,7 @@ export async function POST(req: NextRequest) {
               encodeSseEvent('done', {
                 session: {
                   ...session,
+                  neutralTitle: nextNeutralTitle,
                   lastRoute: safetyDecision.finalRoute,
                   messageCount: session.messageCount + 2,
                   lastMessageAt: savedAssistantMsg.createdAt,
