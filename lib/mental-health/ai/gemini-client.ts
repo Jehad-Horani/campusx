@@ -15,8 +15,9 @@ import {
 
 const PRIMARY_CHAT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const FALLBACK_CHAT_MODEL = 'gemini-helium';
-const MODEL_CALL_TIMEOUT_MS = 16_000;
-const STREAM_INIT_TIMEOUT_MS = 14_000;
+const MODEL_CALL_TIMEOUT_MS = 28_000;
+const STREAM_INIT_TIMEOUT_MS = 25_000;
+const HELIUM_STREAM_TIMEOUT_MS = 35_000;
 
 let cachedAiClient: GoogleGenAI | null = null;
 
@@ -32,6 +33,18 @@ function getAiClient(): GoogleGenAI {
     });
   }
   return cachedAiClient;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timeout (${ms}ms): ${label}`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function buildChatGenerationConfig(model: string): Record<string, unknown> {
@@ -207,11 +220,9 @@ export async function generateMentalHealthReply(params: {
 
   for (const model of models) {
     try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error(`Timeout calling ${model}`)), MODEL_CALL_TIMEOUT_MS);
-      });
-
-      const interaction = await Promise.race([
+      const timeoutMs =
+        model === 'gemini-helium' ? HELIUM_STREAM_TIMEOUT_MS : MODEL_CALL_TIMEOUT_MS;
+      const interaction = await withTimeout(
         ai.interactions.create({
           model,
           input,
@@ -224,8 +235,9 @@ export async function generateMentalHealthReply(params: {
           generation_config: buildChatGenerationConfig(model),
           store: false,
         }),
-        timeoutPromise,
-      ]);
+        timeoutMs,
+        `generateMentalHealthReply(${model})`
+      );
 
       const rawText = extractTextFromInteraction(interaction);
       if (!rawText.trim()) {
@@ -282,15 +294,15 @@ export async function* streamMentalHealthReply(params: {
     new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL])
   );
   let lastErr: GeminiServiceError | null = null;
+  let lastRawReason = 'unknown';
 
   for (const model of models) {
     let emittedAny = false;
     try {
-      const streamTimeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error(`Stream init timeout calling ${model}`)), STREAM_INIT_TIMEOUT_MS);
-      });
+      const timeoutMs =
+        model === 'gemini-helium' ? HELIUM_STREAM_TIMEOUT_MS : STREAM_INIT_TIMEOUT_MS;
 
-      const stream = await Promise.race([
+      const stream = await withTimeout(
         ai.interactions.create({
           model,
           input,
@@ -299,13 +311,15 @@ export async function* streamMentalHealthReply(params: {
           generation_config: buildChatGenerationConfig(model),
           store: false,
         }),
-        streamTimeoutPromise,
-      ]);
+        timeoutMs,
+        `streamInit(${model})`
+      );
 
       for await (const chunk of stream) {
         const evt = chunk as {
           event_type?: string;
           delta?: { type?: string; text?: string };
+          interaction?: unknown;
         };
         if (
           (evt.event_type === 'step.delta' || evt.event_type === 'content.delta') &&
@@ -314,6 +328,16 @@ export async function* streamMentalHealthReply(params: {
         ) {
           emittedAny = true;
           yield evt.delta.text;
+        } else if (
+          !emittedAny &&
+          evt.event_type === 'interaction.completed' &&
+          evt.interaction
+        ) {
+          const completedText = extractTextFromInteraction(evt.interaction).trim();
+          if (completedText) {
+            emittedAny = true;
+            yield completedText;
+          }
         }
       }
 
@@ -323,11 +347,13 @@ export async function* streamMentalHealthReply(params: {
       throw new Error(`Empty stream from ${model}`);
     } catch (err) {
       lastErr = classifyGeminiError(err);
-      console.error('[CampusX MH Stream Error]', {
+      lastRawReason = err instanceof Error ? err.message.slice(0, 180) : 'unknown';
+      // Log intermediate fallback as warning (never error) so seamless fallback does not trigger false error alerts
+      console.warn('[CampusX MH Stream Retry]', {
         model,
         statusCode: lastErr.statusCode,
         isQuotaError: lastErr.isQuotaError,
-        reason: err instanceof Error ? err.message.slice(0, 180) : 'unknown',
+        reason: lastRawReason,
       });
       if (emittedAny) {
         return;
@@ -335,12 +361,9 @@ export async function* streamMentalHealthReply(params: {
     }
   }
 
-  // Final fast non-streaming fallback on gemini-3.5-flash-lite if SSE stream transport failed
+  // Final non-streaming fallback on gemini-3.5-flash-lite if SSE stream transport failed
   try {
-    const fallbackTimeout = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('Non-stream fallback timeout')), MODEL_CALL_TIMEOUT_MS);
-    });
-    const interaction = await Promise.race([
+    const interaction = await withTimeout(
       ai.interactions.create({
         model: 'gemini-3.5-flash-lite',
         input,
@@ -348,8 +371,9 @@ export async function* streamMentalHealthReply(params: {
         generation_config: buildChatGenerationConfig('gemini-3.5-flash-lite'),
         store: false,
       }),
-      fallbackTimeout,
-    ]);
+      MODEL_CALL_TIMEOUT_MS,
+      'nonStreamFallback(gemini-3.5-flash-lite)'
+    );
     const text = extractTextFromInteraction(interaction).trim();
     if (text) {
       yield text;
@@ -357,9 +381,10 @@ export async function* streamMentalHealthReply(params: {
     }
   } catch (err) {
     lastErr = classifyGeminiError(err);
-    console.error('[CampusX MH Non-Stream Fallback Error]', {
+    lastRawReason = err instanceof Error ? err.message.slice(0, 180) : 'unknown';
+    console.warn('[CampusX MH Non-Stream Fallback Failed]', {
       statusCode: lastErr.statusCode,
-      reason: err instanceof Error ? err.message.slice(0, 180) : 'unknown',
+      reason: lastRawReason,
     });
   }
 

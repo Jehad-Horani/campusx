@@ -292,8 +292,9 @@ async function runSingleClassifierModel(
   input: string,
   timeoutMs: number
 ): Promise<StructuredClassificationResult | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error(`Classifier timeout on ${model}`)), timeoutMs);
+    timer = setTimeout(() => reject(new Error(`Classifier timeout on ${model}`)), timeoutMs);
   });
 
   // Per Gemini Interactions API rules: do not pass temperature to gemini-helium / gemini-4-*
@@ -305,21 +306,26 @@ async function runSingleClassifierModel(
     generationConfig.temperature = 0;
   }
 
-  const interaction = await Promise.race([
-    ai.interactions.create({
-      model,
-      input,
-      system_instruction: getClassifierSystemInstruction(),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: CLASSIFICATION_JSON_SCHEMA,
-      } as unknown as Record<string, unknown>,
-      generation_config: generationConfig,
-      store: false,
-    }),
-    timeoutPromise,
-  ]);
+  let interaction: unknown;
+  try {
+    interaction = await Promise.race([
+      ai.interactions.create({
+        model,
+        input,
+        system_instruction: getClassifierSystemInstruction(),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: CLASSIFICATION_JSON_SCHEMA,
+        } as unknown as Record<string, unknown>,
+        generation_config: generationConfig,
+        store: false,
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   const rawText = extractTextFromInteraction(interaction);
   if (!rawText.trim()) return null;

@@ -228,6 +228,13 @@ export async function POST(req: NextRequest) {
         async start(controller) {
           let fullReply = '';
           let isAutomatedSafetyProtocol = false;
+          const keepAliveTimer = setInterval(() => {
+            try {
+              controller.enqueue(new TextEncoder().encode(': keepalive\n\n'));
+            } catch {
+              // stream already closed
+            }
+          }, 8_000);
 
           try {
             // Immediate initial meta frame keeps connection alive & sets sessionId
@@ -291,6 +298,7 @@ export async function POST(req: NextRequest) {
 
               // On non-crisis failure with zero streamed tokens, emit clean error without saving a fake reply
               if (!fullReply.trim() && safetyDecision.finalRoute !== 'crisis_response') {
+                clearInterval(keepAliveTimer);
                 controller.enqueue(
                   encodeSseEvent('error', {
                     error: geminiErr.isQuotaError
@@ -466,6 +474,8 @@ export async function POST(req: NextRequest) {
               })
             );
             controller.close();
+          } finally {
+            clearInterval(keepAliveTimer);
           }
         },
       });
