@@ -20,6 +20,9 @@ import {
   MapPin,
   Sparkles,
   Check,
+  Pencil,
+  Trash2,
+  Plus,
 } from 'lucide-react';
 
 interface SchedulePhotoImporterProps {
@@ -27,6 +30,8 @@ interface SchedulePhotoImporterProps {
   onImportCourses: (selectedCourses: Course[]) => Promise<void> | void;
   compact?: boolean;
 }
+
+const WEEK_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'] as const;
 
 async function compressScheduleImage(file: File): Promise<{ dataUrl: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
@@ -83,6 +88,7 @@ export function SchedulePhotoImporter({
   const [inappropriateWarning, setInappropriateWarning] = useState<string | null>(null);
   const [extractedCourses, setExtractedCourses] = useState<Course[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
 
   const resetModal = () => {
     setPreviewUrl(null);
@@ -90,6 +96,7 @@ export function SchedulePhotoImporter({
     setInappropriateWarning(null);
     setExtractedCourses([]);
     setSelectedIds(new Set());
+    setEditingCourseId(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -112,6 +119,7 @@ export function SchedulePhotoImporter({
     setInappropriateWarning(null);
     setExtractedCourses([]);
     setSelectedIds(new Set());
+    setEditingCourseId(null);
     setIsScanning(true);
 
     try {
@@ -132,7 +140,10 @@ export function SchedulePhotoImporter({
         setInappropriateWarning(warnText);
         pushNotification({
           title: 'تنبيه محتوى غير لائق / Inappropriate Image Warning',
-          message: data.errorAr || data.error || 'The uploaded image was rejected for inappropriate content.',
+          message:
+            data.errorAr ||
+            data.error ||
+            'The uploaded image was rejected for inappropriate content.',
           category: 'system',
           targetView: 'courses',
           severity: 'error',
@@ -167,7 +178,7 @@ export function SchedulePhotoImporter({
         }
       }
       setSelectedIds(preselected.size > 0 ? preselected : new Set(found.map((c) => c.courseId)));
-      showToast(`Detected ${found.length} courses from your schedule image!`, 'success');
+      showToast(`Detected ${found.length} courses — you can review or edit any course before adding.`, 'success');
     } catch {
       setErrorMsg('Failed to process the schedule image. Please try again.');
     } finally {
@@ -184,8 +195,84 @@ export function SchedulePhotoImporter({
     });
   };
 
+  const updateExtractedCourse = (courseId: string, patch: Partial<Course>) => {
+    setExtractedCourses((prev) =>
+      prev.map((c) => {
+        if (c.courseId !== courseId) return c;
+        const next: Course = { ...c, ...patch };
+        if (typeof patch.classroom === 'string') {
+          const decoded = decodeAsuClassroom(patch.classroom);
+          next.building = decoded.isValid
+            ? decoded.isOnlineTeams
+              ? 'Microsoft Teams (Online)'
+              : `Bldg ${decoded.buildingCode} — ${decoded.buildingNameEn}`
+            : next.building;
+        }
+        return next;
+      })
+    );
+  };
+
+  const toggleCourseDay = (courseId: string, day: string) => {
+    setExtractedCourses((prev) =>
+      prev.map((c) => {
+        if (c.courseId !== courseId) return c;
+        const has = c.days.includes(day);
+        const updatedDays = has
+          ? c.days.filter((d) => d !== day)
+          : [...c.days, day].sort(
+              (a, b) =>
+                WEEK_DAYS.indexOf(a as (typeof WEEK_DAYS)[number]) -
+                WEEK_DAYS.indexOf(b as (typeof WEEK_DAYS)[number])
+            );
+        // Keep at least one day selected
+        if (updatedDays.length === 0) return c;
+        return { ...c, days: updatedDays };
+      })
+    );
+  };
+
+  const removeExtractedCourse = (courseId: string) => {
+    setExtractedCourses((prev) => prev.filter((c) => c.courseId !== courseId));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(courseId);
+      return next;
+    });
+    if (editingCourseId === courseId) setEditingCourseId(null);
+  };
+
+  const addBlankExtractedCourse = () => {
+    const newId = `ocr_manual_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const blank: Course = {
+      courseId: newId,
+      courseCode: '',
+      courseName: 'New Course',
+      creditHours: 3,
+      instructorName: '',
+      instructorEmail: '',
+      classroom: '1104',
+      building: 'Bldg 1 — Faculty of Information Technology',
+      days: ['Sun', 'Tue', 'Thu'],
+      startTime: '10:00',
+      endTime: '11:00',
+      color: '#35C8FF',
+    };
+    setExtractedCourses((prev) => [...prev, blank]);
+    setSelectedIds((prev) => new Set(prev).add(newId));
+    setEditingCourseId(newId);
+  };
+
   const handleConfirmImport = async () => {
-    const chosen = extractedCourses.filter((c) => selectedIds.has(c.courseId));
+    const chosen = extractedCourses
+      .filter((c) => selectedIds.has(c.courseId))
+      .map((c) => ({
+        ...c,
+        courseName: c.courseName.trim() || c.courseCode.trim() || 'Untitled Course',
+        courseCode: c.courseCode.trim().toUpperCase(),
+        classroom: c.classroom.trim() || '000',
+        days: c.days.length > 0 ? c.days : ['Sun', 'Tue', 'Thu'],
+      }));
     if (chosen.length === 0 || isImporting) return;
 
     setIsImporting(true);
@@ -220,7 +307,7 @@ export function SchedulePhotoImporter({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white rounded-2xl border border-[#E5EAF1] shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col"
+            className="w-full max-w-2xl bg-white rounded-2xl border border-[#E5EAF1] shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
           >
             {/* Header */}
             <div className="px-5 py-4 border-b border-[#EEF2F6] flex items-center justify-between gap-3">
@@ -233,7 +320,7 @@ export function SchedulePhotoImporter({
                     Auto-Add Courses from Schedule Photo
                   </h3>
                   <p className="text-[11px] text-[#64748B]">
-                    Upload your university timetable photo and CampusX will read and add all your courses automatically.
+                    Upload your schedule photo, review or edit any detected course, then add them all automatically.
                   </p>
                 </div>
               </div>
@@ -311,7 +398,7 @@ export function SchedulePhotoImporter({
                       <div className="text-[#64748B]">
                         {isScanning
                           ? 'Reading courses, rooms & timings...'
-                          : `${extractedCourses.length} courses extracted`}
+                          : `${extractedCourses.length} courses extracted · click Edit to adjust any detail`}
                       </div>
                     </div>
                   </div>
@@ -339,88 +426,320 @@ export function SchedulePhotoImporter({
                 </div>
               )}
 
-              {/* Extracted Courses Preview List */}
+              {/* Extracted Courses Preview & Inline Editor List */}
               {!isScanning && extractedCourses.length > 0 && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#0F172A]">
                       Detected Courses ({selectedIds.size} of {extractedCourses.length} selected)
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (selectedIds.size === extractedCourses.length) {
-                          setSelectedIds(new Set());
-                        } else {
-                          setSelectedIds(new Set(extractedCourses.map((c) => c.courseId)));
-                        }
-                      }}
-                      className="text-[#0284C7] hover:underline font-medium cursor-pointer"
-                    >
-                      {selectedIds.size === extractedCourses.length ? 'Unselect All' : 'Select All'}
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={addBlankExtractedCourse}
+                        className="inline-flex items-center gap-1 text-[#047857] hover:underline font-medium cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Course</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedIds.size === extractedCourses.length) {
+                            setSelectedIds(new Set());
+                          } else {
+                            setSelectedIds(new Set(extractedCourses.map((c) => c.courseId)));
+                          }
+                        }}
+                        className="text-[#0284C7] hover:underline font-medium cursor-pointer"
+                      >
+                        {selectedIds.size === extractedCourses.length ? 'Unselect All' : 'Select All'}
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="space-y-2 max-h-[320px] overflow-y-auto pe-1">
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto pe-1">
                     {extractedCourses.map((c) => {
                       const isSelected = selectedIds.has(c.courseId);
+                      const isEditing = editingCourseId === c.courseId;
                       const decoded = decodeAsuClassroom(c.classroom);
-                      const existingConflict = findCourseTimeConflict(c, existingCourses);
+                      const otherSelected = extractedCourses.filter(
+                        (other) => other.courseId !== c.courseId && selectedIds.has(other.courseId)
+                      );
+                      const conflict = findCourseTimeConflict(c, [
+                        ...existingCourses,
+                        ...otherSelected,
+                      ]);
 
                       return (
                         <div
                           key={c.courseId}
-                          onClick={() => toggleSelection(c.courseId)}
-                          className={`p-3.5 rounded-xl border transition-colors cursor-pointer flex items-start gap-3 ${
-                            isSelected
+                          className={`p-3.5 rounded-xl border transition-colors ${
+                            isEditing
+                              ? 'bg-[#F8FAFC] border-[#0284C7] ring-1 ring-[#0284C7]/20'
+                              : isSelected
                               ? 'bg-[#F0F9FF]/60 border-[#0284C7]'
                               : 'bg-white border-[#E5EAF1] hover:bg-[#F8FAFC]'
                           }`}
                         >
-                          <div
-                            className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
-                              isSelected
-                                ? 'bg-[#0284C7] border-[#0284C7] text-white'
-                                : 'bg-white border-[#CBD5E1]'
-                            }`}
-                          >
-                            {isSelected && <Check className="w-3.5 h-3.5" />}
-                          </div>
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleSelection(c.courseId)}
+                              aria-label={`Select ${c.courseName}`}
+                              className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                                  : 'bg-white border-[#CBD5E1]'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5" />}
+                            </button>
 
-                          <div className="flex-1 min-w-0 space-y-1 text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {c.courseCode && (
-                                <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF3F9] text-[#0F1F38]">
-                                  {c.courseCode}
-                                </span>
-                              )}
-                              <span className="font-bold text-[#0F172A] break-words">
-                                {c.courseName}
-                              </span>
-                            </div>
+                            <div className="flex-1 min-w-0 space-y-1 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <div
+                                  onClick={() => !isEditing && toggleSelection(c.courseId)}
+                                  className="flex flex-wrap items-center gap-2 min-w-0 cursor-pointer"
+                                >
+                                  {c.courseCode && (
+                                    <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF3F9] text-[#0F1F38]">
+                                      {c.courseCode}
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-[#0F172A] break-words">
+                                    {c.courseName || 'Untitled Course'}
+                                  </span>
+                                </div>
 
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#475569]">
-                              <span className="inline-flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-[#0284C7]" />
-                                {c.days.join('/')} · {formatTime12h(c.startTime)} –{' '}
-                                {formatTime12h(c.endTime)}
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-[#047857]">
-                                <MapPin className="w-3 h-3" />
-                                {c.classroom}
-                                {decoded.isValid ? ` (${decoded.buildingNameEn})` : ''}
-                              </span>
-                            </div>
-
-                            {existingConflict && (
-                              <div className="text-[11px] text-[#B45309] font-medium flex items-center gap-1 pt-0.5">
-                                <AlertTriangle className="w-3 h-3 shrink-0" />
-                                <span>
-                                  Time overlap with {existingConflict.conflictingCourse} (
-                                  {existingConflict.overlappingDays.join(', ')})
-                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingCourseId(isEditing ? null : c.courseId);
+                                    }}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                      isEditing
+                                        ? 'bg-[#0F1F38] text-white'
+                                        : 'bg-white border border-[#DCE4EF] text-[#334155] hover:bg-[#EEF3F9]'
+                                    }`}
+                                  >
+                                    {isEditing ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Done</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Pencil className="w-3 h-3" />
+                                        <span>Edit</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeExtractedCourse(c.courseId);
+                                    }}
+                                    aria-label={`Remove ${c.courseName}`}
+                                    className="p-1.5 rounded-lg text-[#64748B] hover:text-[#BE123C] hover:bg-[#FFF1F2] transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
-                            )}
+
+                              {!isEditing && (
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#475569]">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-[#0284C7]" />
+                                    {c.days.join('/')} · {formatTime12h(c.startTime)} –{' '}
+                                    {formatTime12h(c.endTime)}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-[#047857]">
+                                    <MapPin className="w-3 h-3" />
+                                    {c.classroom}
+                                    {decoded.isValid ? ` (${decoded.buildingNameEn})` : ''}
+                                  </span>
+                                  {c.instructorName && (
+                                    <span className="text-[#64748B]">{c.instructorName}</span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Inline Editor Form */}
+                              {isEditing && (
+                                <div className="mt-2.5 pt-2.5 border-t border-[#E2E8F0] space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Course Name
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={c.courseName}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            courseName: e.target.value,
+                                          })
+                                        }
+                                        placeholder="e.g. Data Structures"
+                                        className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs text-[#0F172A]"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Course Code
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={c.courseCode}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            courseCode: e.target.value,
+                                          })
+                                        }
+                                        placeholder="CS201"
+                                        className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs font-mono text-[#0F172A]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Classroom / Hall
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={c.classroom}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            classroom: e.target.value,
+                                          })
+                                        }
+                                        placeholder="1104 or 000"
+                                        className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs font-mono text-[#0F172A]"
+                                      />
+                                      <div className="text-[10px] mt-0.5 text-[#047857] truncate">
+                                        {decoded.isValid
+                                          ? decoded.summaryEn
+                                          : 'Enter ASU room code or 000 for online'}
+                                      </div>
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Start Time
+                                      </label>
+                                      <input
+                                        type="time"
+                                        value={c.startTime}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            startTime: e.target.value,
+                                          })
+                                        }
+                                        className="w-full h-8 px-2 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs font-mono text-[#0F172A]"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        End Time
+                                      </label>
+                                      <input
+                                        type="time"
+                                        value={c.endTime}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            endTime: e.target.value,
+                                          })
+                                        }
+                                        className="w-full h-8 px-2 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs font-mono text-[#0F172A]"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Lecture Days
+                                      </label>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {WEEK_DAYS.map((day) => {
+                                          const active = c.days.includes(day);
+                                          return (
+                                            <button
+                                              key={day}
+                                              type="button"
+                                              onClick={() => toggleCourseDay(c.courseId, day)}
+                                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                                active
+                                                  ? 'bg-[#0F1F38] border-[#0F1F38] text-white'
+                                                  : 'bg-white border-[#CBD5E1] text-[#475569] hover:bg-[#F1F5F9]'
+                                              }`}
+                                            >
+                                              {day}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                        Credits
+                                      </label>
+                                      <select
+                                        value={c.creditHours || 3}
+                                        onChange={(e) =>
+                                          updateExtractedCourse(c.courseId, {
+                                            creditHours: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full h-8 px-2 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs text-[#0F172A]"
+                                      >
+                                        {[1, 2, 3, 4, 5, 6].map((h) => (
+                                          <option key={h} value={h}>
+                                            {h} hrs
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                      Instructor (Optional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={c.instructorName || ''}
+                                      onChange={(e) =>
+                                        updateExtractedCourse(c.courseId, {
+                                          instructorName: e.target.value,
+                                        })
+                                      }
+                                      placeholder="Dr. ..."
+                                      className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#CBD5E1] focus:border-[#0284C7] focus:outline-none text-xs text-[#0F172A]"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {conflict && (
+                                <div className="text-[11px] text-[#B45309] font-medium flex items-center gap-1 pt-0.5">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    Time overlap with {conflict.conflictingCourse} (
+                                    {conflict.overlappingDays.join(', ')})
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );

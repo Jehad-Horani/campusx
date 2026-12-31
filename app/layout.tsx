@@ -5,7 +5,7 @@ import { NotificationDrawer } from '@/components/NotificationDrawer';
 import { ToastNotification } from '@/components/ToastNotification';
 
 export const viewport: Viewport = {
-  themeColor: '#F4F6F9',
+  themeColor: '#0F1F38',
   width: 'device-width',
   initialScale: 1,
 };
@@ -14,13 +14,26 @@ export const metadata: Metadata = {
   title: 'CampusX — Applied Science Private University',
   description:
     'Your university experience at Applied Science Private University (ASU), thoughtfully organized in one clean digital workspace.',
+  applicationName: 'CampusX',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'CampusX',
+  },
+  icons: {
+    icon: [
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: ['/pwa-192x192.png'],
+  },
   openGraph: {
     title: 'CampusX — Applied Science Private University',
     description:
       'Smart campus navigation, courses, tasks, community events, and private wellbeing support for ASU students.',
     type: 'website',
   },
-  manifest: '/manifest.json',
 };
 
 export default function RootLayout({

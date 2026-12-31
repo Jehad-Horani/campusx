@@ -175,9 +175,13 @@ export function StudentAuthView() {
         setMajor(extracted.major);
         filledFields.push('Major');
       }
-      if (typeof extracted.academicYear === 'number' && extracted.academicYear >= 1 && extracted.academicYear <= 5) {
+      if (typeof extracted.academicYear === 'number' && extracted.academicYear >= 1 && extracted.academicYear <= 6) {
         setAcademicYear(extracted.academicYear);
-        filledFields.push('Academic Year');
+        filledFields.push(
+          extracted.registrationDate
+            ? `Academic Year (Year ${extracted.academicYear} from ${extracted.registrationDate})`
+            : `Academic Year (Year ${extracted.academicYear})`
+        );
       }
 
       if (filledFields.length > 0) {

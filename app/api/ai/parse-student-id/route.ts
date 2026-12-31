@@ -7,6 +7,11 @@ import {
 } from '@/lib/security/content-moderation';
 import { getClientIp, runMultimodalJson } from '@/lib/ai/multimodal';
 import { ASU_BUILDINGS } from '@/lib/asu-campus';
+import {
+  computeAcademicYearFromRegistration,
+  matchOfficialAsuFaculty,
+  normalizeArabicDigits,
+} from '@/lib/ai/student-id-utils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,11 +44,17 @@ const STUDENT_ID_SCHEMA = {
     },
     faculty: {
       type: 'string',
-      description: 'Faculty or college name shown on the card (Arabic or English), or empty string.',
+      description:
+        'Exact faculty or college name printed on the card (in Arabic or English, e.g. "كلية تكنولوجيا المعلومات", "Faculty of Information Technology", "كلية الهندسة", "كلية الصيدلة", "كلية الأعمال", "كلية التمريض", "كلية الحقوق", "كلية الفنون والتصميم", "كلية طب الأسنان", "كلية العلوم الطبية المساندة"). Return empty string if not visible.',
     },
     major: {
       type: 'string',
       description: 'Major / specialization / department shown on the card, or empty string.',
+    },
+    registrationDate: {
+      type: 'string',
+      description:
+        'Registration, enrollment, admission, or issue date printed on the student ID card (e.g. "تاريخ التسجيل", "تاريخ القبول", "تاريخ الإصدار", "Registration Date", "Issue Date", "2023/2024", "15/09/2022", "2022-10-01"). Convert Arabic-Indic numerals to Western digits. Return empty string if no date is printed.',
     },
     email: {
       type: 'string',
@@ -51,7 +62,7 @@ const STUDENT_ID_SCHEMA = {
     },
     academicYear: {
       type: 'number',
-      description: 'Estimated academic year 1..5 if inferable from the ID or enrollment year, or 0 if unknown.',
+      description: 'Academic year 1..6 ONLY if explicitly printed on the card; otherwise 0.',
     },
   },
   required: [
@@ -61,60 +72,9 @@ const STUDENT_ID_SCHEMA = {
     'universityId',
     'faculty',
     'major',
+    'registrationDate',
   ],
 };
-
-function matchOfficialAsuFaculty(rawFaculty: string): string {
-  const clean = rawFaculty.trim().toLowerCase();
-  if (!clean) return '';
-
-  // Direct keyword mapping for Arabic and English ASU faculties
-  const rules: Array<{ pattern: RegExp; buildingCode: string }> = [
-    { pattern: /تكنولوجيا المعلومات|information technology|\bit\b|computer|حاسوب|ذكاء|برمج/i, buildingCode: '7' },
-    { pattern: /الهندسة|هندسة|engineering/i, buildingCode: '1' },
-    { pattern: /الصيدلة|صيدلة|pharmacy/i, buildingCode: '5' },
-    { pattern: /الأعمال|الاعمال|أعمال|اعمال|اقتصاد|محاسبة|business|finance|accounting|marketing/i, buildingCode: '4' },
-    { pattern: /التمريض|تمريض|nursing/i, buildingCode: '6' },
-    { pattern: /الآداب|الاداب|آداب|علوم|arts|sciences/i, buildingCode: '2' },
-    { pattern: /الحقوق|حقوق|قانون|law/i, buildingCode: '3' },
-    { pattern: /الشريعة|شريعة|sharia|islamic/i, buildingCode: '13' },
-    { pattern: /الفنون|فنون|تصميم|design|architecture/i, buildingCode: '14' },
-    { pattern: /الأسنان|الاسنان|طب أسنان|dentistry/i, buildingCode: '12' },
-    { pattern: /الطبية المساندة|العلوم الطبية|allied medical|medical/i, buildingCode: '11' },
-  ];
-
-  for (const rule of rules) {
-    if (rule.pattern.test(clean)) {
-      const matched = ACADEMIC_FACULTIES.find((b) => b.code === rule.buildingCode);
-      if (matched) return matched.nameEn;
-    }
-  }
-
-  const fuzzy = ACADEMIC_FACULTIES.find(
-    (b) =>
-      b.nameEn.toLowerCase().includes(clean) ||
-      clean.includes(b.nameEn.toLowerCase()) ||
-      b.shortName.toLowerCase().includes(clean)
-  );
-  return fuzzy ? fuzzy.nameEn : '';
-}
-
-function inferAcademicYear(universityId: string, modelYear: unknown): number | null {
-  const numYear = Number(modelYear);
-  if (Number.isInteger(numYear) && numYear >= 1 && numYear <= 5) {
-    return numYear;
-  }
-  const yearPrefixMatch = universityId.match(/^(20\d{2})/);
-  if (yearPrefixMatch) {
-    const enrollYear = Number(yearPrefixMatch[1]);
-    const currentYear = new Date().getFullYear();
-    const diff = currentYear - enrollYear + 1;
-    if (diff >= 1 && diff <= 5) {
-      return diff;
-    }
-  }
-  return null;
-}
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
@@ -142,28 +102,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const facultyListText = ACADEMIC_FACULTIES.map((b) => b.nameEn).join(', ');
+    const facultyListText = ACADEMIC_FACULTIES.map((b) => `${b.nameEn} (Bldg ${b.code})`).join(', ');
 
-    const systemInstruction = `You are the CampusX University Student ID Card OCR & Safety Engine for Applied Science Private University (ASU) in Amman, Jordan.
+    const systemInstruction = `You are the CampusX University Student ID Card OCR & Safety Engine for Applied Science Private University (ASU — جامعة العلوم التطبيقية الخاصة) in Amman, Jordan.
 FIRST, check if the image contains any inappropriate, explicit/NSFW, nude, graphic violent, hateful, abusive, or offensive content. If YES, set inappropriateContent=true and leave all student fields empty.
-SECOND, if safe, read the university student ID card (Arabic and/or English text) and accurately extract:
+SECOND, if safe, carefully read ALL Arabic and English text printed on the student university ID card:
 - fullName: Full student name printed on the card.
 - universityId: Numeric student ID digits only (e.g. 202110482, 202310123). Convert Arabic-Indic numerals (٠١٢٣٤٥٦٧٨٩) to Western digits (0123456789).
-- faculty: Match to one of ASU's faculties if applicable: ${facultyListText}.
-- major: Academic major / specialization printed on the card.
+- faculty: Read the exact college/faculty line on the card (e.g., "كلية تكنولوجيا المعلومات" -> "Faculty of Information Technology", "كلية الصيدلة" -> "Faculty of Pharmacy", "كلية التمريض" -> "Faculty of Nursing", "كلية الأعمال" -> "Faculty of Business", "كلية الحقوق" -> "Faculty of Law and Sciences", "كلية الفنون والتصميم" -> "Faculty of Arts", "كلية الهندسة" / "كلية الشريعة" / "كلية الآداب" -> "Engineering, Arts and Sharia Colleges", "كلية العلوم الطبية المساندة" -> "Faculty of Allied Medical Sciences", "كلية طب الأسنان" -> "Faculty of Dentistry"). Official ASU list: ${facultyListText}.
+- major: Academic major / specialization / department printed on the card (e.g. Software Engineering, Computer Science, Pharmacy, Nursing, Accounting, etc.).
+- registrationDate: VERY IMPORTANT — Look carefully for the Registration Date / Admission Date / Enrollment Date / Issue Date ("تاريخ التسجيل" / "سنة القبول" / "تاريخ الإصدار" / "Registration Date" / "Enrollment Date" / "Date of Issue", e.g. "10/2023", "15/09/2022", "2023/2024", "2022-10-01"). Convert Arabic-Indic digits to Western digits. Do NOT confuse with date of birth or expiry date! If expiry date is the only date, leave registrationDate empty.
 - email: University email if printed; otherwise "".
-- academicYear: 1..5 if printed or inferable from enrollment year, otherwise 0.
-Do NOT fabricate student data that is not visible on the card. Return ONLY valid JSON matching the schema.`;
+- academicYear: 1..6 ONLY if explicitly printed on the card, otherwise 0 (the server will compute the exact current academic year from registrationDate).
+Do NOT fabricate data not visible on the card. Return ONLY valid JSON matching the schema.`;
 
     const parsed = await runMultimodalJson({
       label: 'ParseStudentID',
       systemInstruction,
       userPrompt:
-        'Safety-check this image first. If safe, read the student university ID card and extract the student full name, university ID number, faculty, major, email, and academic year.',
+        'Safety-check this image first. If safe, accurately read the ASU university student ID card and extract fullName, universityId, exact faculty, major, registrationDate (تاريخ التسجيل / القبول / الإصدار), and email.',
       imageBase64: validated.data,
       mimeType: validated.mimeType,
       schema: STUDENT_ID_SCHEMA,
-      timeoutMs: 20_000,
+      timeoutMs: 22_000,
     });
 
     if (parsed.inappropriateContent === true) {
@@ -178,17 +139,18 @@ Do NOT fabricate student data that is not visible on the card. Return ONLY valid
     }
 
     const rawId = typeof parsed.universityId === 'string' ? parsed.universityId : '';
-    // Normalize Arabic-Indic digits to ASCII digits
-    const asciiId = rawId
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    const asciiId = normalizeArabicDigits(rawId)
       .replace(/[^0-9]/g, '')
       .slice(0, 15);
 
     const fullName =
       typeof parsed.fullName === 'string' ? parsed.fullName.trim().slice(0, 100) : '';
     const rawFaculty = typeof parsed.faculty === 'string' ? parsed.faculty.trim() : '';
-    const matchedFaculty = matchOfficialAsuFaculty(rawFaculty);
     const major = typeof parsed.major === 'string' ? parsed.major.trim().slice(0, 100) : '';
+    const matchedFaculty = matchOfficialAsuFaculty(rawFaculty, major);
+    const rawRegistrationDate =
+      typeof parsed.registrationDate === 'string' ? parsed.registrationDate.trim().slice(0, 40) : '';
+
     const rawEmail = typeof parsed.email === 'string' ? parsed.email.trim().toLowerCase() : '';
     const email =
       rawEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
@@ -196,7 +158,12 @@ Do NOT fabricate student data that is not visible on the card. Return ONLY valid
         : asciiId.length >= 6
         ? `${asciiId}@students.asu.edu.jo`
         : '';
-    const academicYear = inferAcademicYear(asciiId, parsed.academicYear);
+
+    const yearCalc = computeAcademicYearFromRegistration(
+      rawRegistrationDate,
+      asciiId,
+      parsed.academicYear
+    );
 
     return NextResponse.json({
       isStudentIdCard: Boolean(parsed.isStudentIdCard),
@@ -204,9 +171,12 @@ Do NOT fabricate student data that is not visible on the card. Return ONLY valid
         fullName,
         universityId: asciiId,
         faculty: matchedFaculty,
+        rawFaculty,
         major,
         email,
-        academicYear,
+        registrationDate: yearCalc.registrationDateNormalized || rawRegistrationDate,
+        academicYear: yearCalc.academicYear,
+        academicYearSource: yearCalc.source,
       },
     });
   } catch (err: unknown) {

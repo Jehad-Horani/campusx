@@ -307,24 +307,7 @@ export const INITIAL_ANNOUNCEMENTS: Announcement[] = [
   },
 ];
 
-export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif_01',
-    title: 'Lecture Reminder: CS412 in 15 mins',
-    message: 'Room 1104 (Faculty of IT - Bldg 1, 1st Floor). Estimated walk time: 4 mins (ON TIME).',
-    dateSent: '5 mins ago',
-    category: 'campus',
-    isRead: false,
-  },
-  {
-    id: 'notif_02',
-    title: 'CS412 Quiz Coming Up in Under 2 Hours',
-    message: 'Reminder: Vector Clocks short quiz in Room 1104.',
-    dateSent: '1 hour ago',
-    category: 'academic',
-    isRead: false,
-  },
-];
+export const INITIAL_NOTIFICATIONS: NotificationItem[] = [];
 
 export const INITIAL_CAMPUS_WEATHER: CampusWeatherAlert = {
   temperatureC: 19,

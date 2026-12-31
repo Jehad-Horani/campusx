@@ -1,9 +1,17 @@
+// CampusX Service Worker — Safe, non-blocking SW for notifications & PWA installability
+// Never intercepts navigation requests with stale cache so Vercel deployments always open reliably on mobile Chrome.
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+      .catch(() => undefined)
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -18,7 +26,6 @@ self.addEventListener('notificationclick', (event) => {
       if (self.clients.openWindow) {
         return self.clients.openWindow('/');
       }
-      return undefined;
     })
   );
 });

@@ -80,6 +80,7 @@ export function FullPageChat({
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [inappropriateWarning, setInappropriateWarning] = useState<string | null>(null);
+  const [warningType, setWarningType] = useState<'inappropriate' | 'off_topic'>('inappropriate');
   const [lastFailedDraft, setLastFailedDraft] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -305,9 +306,11 @@ export function FullPageChat({
             ? 'تعذر الاتصال بالمساعد حالياً. تم حفظ رسالتك — حاول مرة أخرى.'
             : 'Unable to reach the wellbeing assistant right now. Your message was preserved.';
         let isInappropriate = false;
+        let vType: 'inappropriate' | 'off_topic' = 'inappropriate';
         try {
           const errData = await res.json();
           isInappropriate = Boolean(errData?.inappropriateContent);
+          if (errData?.violationType === 'off_topic') vType = 'off_topic';
           serverError =
             (language === 'ar' ? errData.errorAr || errData.error : errData.error) || serverError;
         } catch {
@@ -316,12 +319,17 @@ export function FullPageChat({
         setMessages((prev) => prev.filter((m) => m.id !== optimisticStudentId));
         setStreamingBubble(null);
         if (isInappropriate) {
+          setWarningType(vType);
           setInappropriateWarning(serverError);
           pushNotification({
             title:
-              language === 'ar'
-                ? 'تحذير: محتوى غير لائق في المحادثة'
-                : 'Warning: Inappropriate Chat Content',
+              vType === 'off_topic'
+                ? language === 'ar'
+                  ? 'تنبيه: استخدام خارج نطاق الصحة النفسية'
+                  : 'Warning: Non-Mental-Health Misuse'
+                : language === 'ar'
+                ? 'تحذير: محتوى غير لائق — خطر حظر الحساب'
+                : 'Warning: Inappropriate Content — Account Ban Risk',
             message: serverError,
             category: 'system',
             targetView: 'mental-health',
@@ -863,16 +871,20 @@ export function FullPageChat({
         {/* Bottom Composer */}
         <footer className="shrink-0 bg-white border-t border-[#E5EAF1] px-3 sm:px-6 py-3">
           <div className="max-w-3xl mx-auto space-y-2">
-            {/* Inappropriate / Offensive Content Warning */}
+            {/* Inappropriate / Off-Topic Misuse & Account Ban Warning */}
             {inappropriateWarning && (
               <div className="p-3.5 rounded-xl border-2 border-[#FECDD3] bg-[#FFF1F2] text-xs text-[#9F1239] flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <ShieldAlert className="w-4 h-4 text-[#BE123C] shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
                     <div className="font-bold">
-                      {language === 'ar'
-                        ? 'تنبيه: محتوى غير لائق أو مسيء'
-                        : 'Warning: Inappropriate or Offensive Language'}
+                      {warningType === 'off_topic'
+                        ? language === 'ar'
+                          ? 'تحذير: استخدام المحادثة لغير الصحة النفسية قد يؤدي لإيقاف وحظر الحساب'
+                          : 'Warning: Non-Mental-Health Misuse May Result in Account Suspension/Ban'
+                        : language === 'ar'
+                        ? 'تحذير: محتوى غير لائق أو مسيء قد يؤدي لإيقاف وحظر الحساب'
+                        : 'Warning: Inappropriate Content May Result in Account Suspension/Ban'}
                     </div>
                     <p className="leading-relaxed">{inappropriateWarning}</p>
                   </div>

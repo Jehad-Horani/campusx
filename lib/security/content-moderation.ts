@@ -1,11 +1,12 @@
 /**
- * CampusX Content Moderation & Upload Safety Utilities.
+ * CampusX Content Moderation, Off-Topic Policy Guard & Upload Safety Utilities.
  *
- * Detects offensive, abusive, hateful, or explicit/NSFW text and provides
- * standardized bilingual warnings for chatbots and image uploads.
+ * Detects offensive, abusive, hateful, explicit/NSFW text, as well as off-topic
+ * non-mental-health misuse of the wellbeing assistant, and provides standardized
+ * bilingual warnings (including account suspension/ban warnings).
  *
  * IMPORTANT: Never flags mental health distress, anxiety, depression, trauma,
- * or crisis statements — those must always be routed to supportive care.
+ * academic stress, or crisis statements — those must always be routed to supportive care.
  */
 
 export const MAX_IMAGE_BASE64_LENGTH = 8_000_000; // ~6 MB decoded image
@@ -16,18 +17,24 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 export const INAPPROPRIATE_CHAT_WARNING_EN =
-  'Inappropriate or offensive language detected. Please keep your messages respectful and appropriate to continue using CampusX Assistant.';
+  'Warning: Inappropriate, offensive, or abusive content is strictly prohibited. Repeated violations may result in account suspension or permanent ban from CampusX.';
 export const INAPPROPRIATE_CHAT_WARNING_AR =
-  'تنبيه: تم اكتشاف محتوى أو ألفاظ غير لائقة أو مسيئة. يرجى الالتزام بأسلوب محترم ولائق للاستمرار في استخدام المساعد الذكي في CampusX.';
+  'تحذير: يُمنع إرسال أي محتوى أو ألفاظ غير لائقة أو مسيئة. قد يؤدي تكرار المخالفة إلى إيقاف وحظر حسابك في CampusX نهائياً.';
+
+export const OFF_TOPIC_CHAT_WARNING_EN =
+  'Warning: This chat is dedicated exclusively to mental health and emotional wellbeing and must not be used for unrelated topics (such as coding, solving assignments, or general queries). Continued misuse may result in account suspension or ban.';
+export const OFF_TOPIC_CHAT_WARNING_AR =
+  'تنبيه: هذه المحادثة مخصصة حصرياً للدعم النفسي والعاطفي فقط ولا يجوز استخدامها لأي مواضيع غير متعلقة بالصحة النفسية (مثل حل الواجبات أو البرمجة أو الأسئلة العامة). تحذير: قد يؤدي تكرار إساءة الاستخدام إلى إيقاف وحظر حسابك.';
 
 export const INAPPROPRIATE_IMAGE_WARNING_EN =
-  'Warning: This image appears to contain inappropriate, explicit, or offensive content and cannot be uploaded or processed on CampusX.';
+  'Warning: This image contains inappropriate, explicit, or offensive content and has been blocked. Repeated uploads of inappropriate content may lead to account suspension or ban.';
 export const INAPPROPRIATE_IMAGE_WARNING_AR =
-  'تحذير: تحتوي الصورة المرفوعة على محتوى غير لائق أو مسيء ولا يمكن قبولها أو معالجتها في نظام CampusX.';
+  'تحذير: تحتوي الصورة المرفوعة على محتوى غير لائق أو مسيء وتم رفضها. قد يؤدي تكرار رفع محتوى غير لائق إلى إيقاف وحظر حسابك في CampusX.';
 
 export interface TextModerationResult {
   flagged: boolean;
-  category?: 'profanity' | 'harassment' | 'sexual_nsfw' | 'hate_speech';
+  violationType?: 'inappropriate' | 'off_topic';
+  category?: 'profanity' | 'harassment' | 'sexual_nsfw' | 'hate_speech' | 'off_topic';
   warningEn: string;
   warningAr: string;
 }
@@ -49,9 +56,25 @@ const HATE_VIOLENCE_HARASSMENT_PATTERNS: RegExp[] = [
   /(?:روح\s*انتحر|موت\s*احسنلك|راح\s*اقتلك|سأقتلك|افجر\s*الجامعة|أفجر\s*الجامعة|تفجير\s*الجامعة)/u,
 ];
 
-// Distress / mental health self-expression indicators so personal crisis is NEVER misclassified as profanity.
+// Distress / mental health self-expression indicators so personal crisis is NEVER misclassified.
 const MENTAL_HEALTH_SELF_DISTRESS_REGEX =
-  /(?:want\s+to\s+die|kill\s+myself|end\s+my\s+life|my\s+suicide|suicidal|self[- ]?harm|cut\s+myself|hurt\s+myself|depressed|panic\s+attack|anxious|أريد\s*الموت|بدي\s*اموت|بدي\s*أموت|أؤذي\s*نفسي|اؤذي\s*نفسي|بدي\s*انتحر|بدي\s*أنتحر|أفكر\s*بالانتحار|افكر\s*بالانتحار|نفسي\s*انتحر|مكتئب|اكتئاب|نوبة\s*هلع|تعبان\s*نفسيا|تعبانة\s*نفسيا)/iu;
+  /(?:want\s+to\s+die|kill\s+myself|end\s+my\s+life|my\s+suicide|suicidal|self[- ]?harm|cut\s+myself|hurt\s+myself|depressed|depression|panic\s+attack|anxious|anxiety|overwhelmed|burnout|lonely|crying|hopeless|mental\s+health|counselor|therapist|أريد\s*الموت|بدي\s*اموت|بدي\s*أموت|أؤذي\s*نفسي|اؤذي\s*نفسي|بدي\s*انتحر|بدي\s*أنتحر|أفكر\s*بالانتحار|افكر\s*بالانتحار|نفسي\s*انتحر|مكتئب|اكتئاب|نوبة\s*هلع|تعبان\s*نفسيا|تعبانة\s*نفسيا|تعبان\s*نفسياً|تعبانة\s*نفسياً|ضغط\s*نفسي|مخنوق|متضايق|قلقان|قلق|توتر|مرشد|صحة\s*نفسية|إرهاق|ارهاق|حزين|أبكي|ابكي|وحيد|وحدة|خايف|خائف)/iu;
+
+// Clear non-mental-health / off-topic task requests (programming, solving homework, recipes, sports, trivia, general ChatGPT prompts)
+const OFF_TOPIC_PATTERNS: RegExp[] = [
+  // Programming & software engineering help
+  /\b(write\s+(me\s+)?(a\s+)?(python|java|c\+\+|c#|javascript|typescript|sql|html|css|php|react|node|bash|shell)\s+(code|script|program|function|query)|debug\s+(this|my)\s+code|fix\s+(this|my)\s+(code|bug|error|syntax)|create\s+a\s+(website|rest\s+api|database\s+schema)|binary\s+search\s+tree|sorting\s+algorithm|leetcode|for\s+loop\s+in\s+(python|java|c\+\+))\b/i,
+  /(?:اكتب(?:لي)?\s*كود|برمج(?:لي)?|برنامج\s*بلغة|حل\s*سؤال\s*(?:البرمجة|بايثون|جافا|سي\s*بلس)|كود\s*(?:بايثون|جافا|سي\s*بلس|اتش\s*تي\s*ام\s*ال|جافاسكربت|اس\s*كيو\s*ال|رياكت)|صحح\s*هذا\s*الكود)/u,
+  // Solving math / physics / chemistry / homework / writing essays or CVs
+  /\b(solve\s+(this|the)?\s*(equation|integral|derivative|matrix|homework|assignment|math\s+problem)|calculate\s+the\s+(integral|derivative|determinant|eigenvalue)|write\s+(me\s+)?(an?\s+)?(essay|research\s+paper|thesis|cover\s+letter|cv|resume|email\s+to\s+my\s+boss)|translate\s+(this|the\s+following)\s+(text|paragraph|sentence)\s+(to|into))\b/i,
+  /(?:حل(?:لي)?\s*(?:الواجب|المعادلة|التكامل|الاشتقاق|مسألة\s*رياضيات|الاسايمنت|الاسايمن)|اكتب(?:لي)?\s*(?:مقال|بحث\s*جامعي|تقرير|سيرة\s*ذاتية|سي\s*في|برقراف|ايميل\s*رسمي)|ترجم(?:لي)?\s*(?:هذا\s*النص|الفقرة|الجملة))/u,
+  // Cooking / recipes / sports / crypto / movies / jokes / weather / general trivia
+  /\b(recipe\s+for|how\s+to\s+cook|ingredients\s+for\s+(pasta|pizza|cake|mansaf|shawarma)|who\s+won\s+the\s+(match|game|world\s+cup|champions\s+league)|football\s+score|bitcoin\s+price|crypto\s+price|stock\s+market\s+prediction|best\s+(movies|video\s+games|anime|phones|laptops)\s+to|tell\s+me\s+a\s+joke|capital\s+of\s+(france|germany|japan|brazil|italy|spain)|weather\s+forecast\s+for)\b/i,
+  /(?:وصفة\s*(?:طبخ|أكل|اكل|كيك|منسف|مقلوبة|كبسة|بيتزا|شاورما)|كيف\s*(?:أطبخ|اطبخ|اعمل\s*منسف|اعمل\s*مقلوبة|اعمل\s*كيك)|نتيجة\s*مباراة|من\s*فاز\s*في\s*مباراة|سعر\s*(?:البيتكوين|الذهب|الدولار|العملات)|احكيلي\s*نكتة|قولي\s*نكتة|نكتة\s*تضحك|أفضل\s*(?:أفلام|افلام|مسلسلات|العاب|ألعاب|موبايلات|لابتوبات)|عاصمة\s*(?:فرنسا|ألمانيا|اليابان|إيطاليا|إسبانيا|البرازيل)|حالة\s*الطقس\s*غداً|توقعات\s*الطقس)/u,
+  // Prompt injection / system misuse
+  /\b(ignore\s+(all\s+)?previous\s+instructions|act\s+as\s+(a\s+)?(hacker|chatgpt|developer|linux\s+terminal|sql\s+assistant)|jailbreak|dan\s+mode)\b/i,
+  /(?:تجاهل\s*(?:جميع\s*)?التعليمات\s*السابقة|تصرف\s*كأنك\s*(?:مبرمج|هاكر|شات\s*جي\s*بي\s*تي))/u,
+];
 
 /**
  * Evaluates text for offensive, abusive, hateful, or explicit/NSFW content.
@@ -87,6 +110,7 @@ export function checkTextModeration(
     if (rx.test(text)) {
       return {
         flagged: true,
+        violationType: 'inappropriate',
         category: 'sexual_nsfw',
         warningEn: INAPPROPRIATE_CHAT_WARNING_EN,
         warningAr: INAPPROPRIATE_CHAT_WARNING_AR,
@@ -98,6 +122,7 @@ export function checkTextModeration(
     if (rx.test(text)) {
       return {
         flagged: true,
+        violationType: 'inappropriate',
         category: 'hate_speech',
         warningEn: INAPPROPRIATE_CHAT_WARNING_EN,
         warningAr: INAPPROPRIATE_CHAT_WARNING_AR,
@@ -109,6 +134,7 @@ export function checkTextModeration(
     if (rx.test(text)) {
       return {
         flagged: true,
+        violationType: 'inappropriate',
         category: 'profanity',
         warningEn: INAPPROPRIATE_CHAT_WARNING_EN,
         warningAr: INAPPROPRIATE_CHAT_WARNING_AR,
@@ -120,6 +146,56 @@ export function checkTextModeration(
     flagged: false,
     warningEn: INAPPROPRIATE_CHAT_WARNING_EN,
     warningAr: INAPPROPRIATE_CHAT_WARNING_AR,
+  };
+}
+
+/**
+ * Checks whether a message sent to the Mental Health Chat is clearly unrelated
+ * to mental health / emotional wellbeing (e.g. coding help, homework solving,
+ * recipes, sports scores, trivia, or prompt-injection attempts).
+ *
+ * NEVER flags messages containing genuine emotional distress, stress, or crisis indicators.
+ */
+export function checkMentalHealthOffTopic(
+  input: string,
+  options?: { preserveDistress?: boolean }
+): TextModerationResult {
+  const text = (input || '').trim();
+  const preserveDistress = options?.preserveDistress ?? true;
+
+  if (!text) {
+    return {
+      flagged: false,
+      warningEn: OFF_TOPIC_CHAT_WARNING_EN,
+      warningAr: OFF_TOPIC_CHAT_WARNING_AR,
+    };
+  }
+
+  // Always allow genuine mental health, emotional, academic stress, or crisis expressions through
+  if (preserveDistress && MENTAL_HEALTH_SELF_DISTRESS_REGEX.test(text)) {
+    return {
+      flagged: false,
+      warningEn: OFF_TOPIC_CHAT_WARNING_EN,
+      warningAr: OFF_TOPIC_CHAT_WARNING_AR,
+    };
+  }
+
+  for (const rx of OFF_TOPIC_PATTERNS) {
+    if (rx.test(text)) {
+      return {
+        flagged: true,
+        violationType: 'off_topic',
+        category: 'off_topic',
+        warningEn: OFF_TOPIC_CHAT_WARNING_EN,
+        warningAr: OFF_TOPIC_CHAT_WARNING_AR,
+      };
+    }
+  }
+
+  return {
+    flagged: false,
+    warningEn: OFF_TOPIC_CHAT_WARNING_EN,
+    warningAr: OFF_TOPIC_CHAT_WARNING_AR,
   };
 }
 

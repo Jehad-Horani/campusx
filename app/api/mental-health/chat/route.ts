@@ -33,7 +33,10 @@ import {
   MHLanguage,
   WellnessResource,
 } from '@/lib/mental-health/types';
-import { checkTextModeration } from '@/lib/security/content-moderation';
+import {
+  checkMentalHealthOffTopic,
+  checkTextModeration,
+} from '@/lib/security/content-moderation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -110,7 +113,8 @@ export async function POST(req: NextRequest) {
     const { message, preferredLanguage, recentTurns } = parsed.data;
     const requestedSessionId = parsed.data.sessionId || undefined;
 
-    // Content moderation check (preserveDistress=true ensures genuine crisis/distress is NEVER blocked)
+    // Content moderation & strict mental-health-only scope check
+    // (preserveDistress=true ensures genuine crisis/distress is NEVER blocked)
     const moderation = checkTextModeration(message, { preserveDistress: true });
     if (moderation.flagged) {
       void recordAuditLog({
@@ -124,9 +128,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           inappropriateContent: true,
+          violationType: 'inappropriate',
           category: moderation.category,
           error: moderation.warningEn,
           errorAr: moderation.warningAr,
+        },
+        { status: 422 }
+      );
+    }
+
+    const offTopicCheck = checkMentalHealthOffTopic(message, { preserveDistress: true });
+    if (offTopicCheck.flagged) {
+      void recordAuditLog({
+        actorRole: 'student',
+        actorId: actor.studentId,
+        action: 'off_topic_content_blocked',
+        resourceType: 'chat_sessions',
+        metadata: { category: 'off_topic' },
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          inappropriateContent: true,
+          violationType: 'off_topic',
+          category: 'off_topic',
+          error: offTopicCheck.warningEn,
+          errorAr: offTopicCheck.warningAr,
         },
         { status: 422 }
       );

@@ -12,7 +12,6 @@ import {
   Compass,
   Users,
   Sparkles,
-  Volume2,
   ExternalLink,
   AlertTriangle,
   ShieldAlert,
@@ -30,7 +29,6 @@ export function NotificationDrawer() {
     setActiveView,
     notificationPrefs,
     requestNotificationPermission,
-    sendTestNotification,
     t,
   } = useStore();
 
@@ -120,14 +118,6 @@ export function NotificationDrawer() {
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={sendTestNotification}
-              className="text-xs text-[#334155] hover:bg-[#EEF3F9] flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCE4EF] bg-white font-medium transition-colors cursor-pointer"
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>Test</span>
-            </button>
             <button
               type="button"
               onClick={markAllNotificationsRead}

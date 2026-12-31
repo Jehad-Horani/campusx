@@ -202,7 +202,6 @@ interface StoreContextType {
   notificationPrefs: NotificationPreferences;
   updateNotificationPrefs: (prefs: Partial<NotificationPreferences>) => void;
   requestNotificationPermission: () => Promise<void>;
-  sendTestNotification: () => Promise<void>;
 
   // Real Offline State (Triggered automatically by network disconnect)
   isOffline: boolean;
@@ -551,7 +550,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       // Register lightweight notification service worker (Chrome + Safari Push compatibility)
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker
+          .register('/sw.js', { updateViaCache: 'none' })
+          .then((reg) => reg.update().catch(() => {}))
+          .catch(() => {});
       }
 
       // Load saved notification prefs (in-app alerts always active by default)
@@ -647,9 +649,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           );
           if (savedNotifsRaw) {
             const parsedNotifs = JSON.parse(savedNotifsRaw);
-            if (Array.isArray(parsedNotifs) && parsedNotifs.length > 0) {
-              setNotifications(parsedNotifs as NotificationItem[]);
+            if (Array.isArray(parsedNotifs)) {
+              const cleanedNotifs = (parsedNotifs as NotificationItem[]).filter(
+                (n) =>
+                  n &&
+                  n.id !== 'notif_01' &&
+                  n.id !== 'notif_02' &&
+                  !String(n.id || '').startsWith('notif_test_')
+              );
+              setNotifications(cleanedNotifs);
             }
+          }
+        }
+
+        // Restore any locally published events (used when Supabase is offline/unconfigured)
+        const localEventsRaw = localStorage.getItem('campusx_events_live_v1');
+        if (localEventsRaw) {
+          const parsedEvents = JSON.parse(localEventsRaw);
+          if (Array.isArray(parsedEvents) && parsedEvents.length > 0) {
+            setEvents(parsedEvents as CommunityEvent[]);
           }
         }
 
@@ -659,7 +677,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
 
-      // Hydrate from Supabase if configured & online
+      // Unblock UI immediately so mobile browsers never stall waiting on background cloud sync
+      setIsAuthReady(true);
+
+      // Hydrate from Supabase in the background if configured & online
       const supabase = getSupabaseClient();
       if (supabase && navigator.onLine) {
         try {
@@ -760,8 +781,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           console.warn('Supabase bootstrap fallback active:', err);
         }
       }
-
-      setIsAuthReady(true);
     }
 
     bootstrap();
@@ -1876,6 +1895,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   // --- COMMUNITY HUB ---
+  const persistLocalEventsSnapshot = (nextEvents: CommunityEvent[]) => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem('campusx_events_live_v1', JSON.stringify(nextEvents));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const broadcastPublishedEventToAllUsers = (evt: CommunityEvent) => {
+    if (typeof window === 'undefined') return;
+    const payload = { event: evt, publishedAt: Date.now() };
+    try {
+      localStorage.setItem('campusx_event_broadcast_v1', JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('campusx_global_events');
+        ch.postMessage(payload);
+        ch.close();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const submitEventProposal = async (eventData: Omit<CommunityEvent, 'eventId' | 'status'>) => {
     const newEvent: CommunityEvent = {
       ...eventData,
@@ -1883,7 +1930,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       status: 'pending',
       submittedByStudentId: student.studentId,
     };
-    setEvents((prev) => [newEvent, ...prev]);
+    setEvents((prev) => {
+      const next = [newEvent, ...prev];
+      persistLocalEventsSnapshot(next);
+      return next;
+    });
 
     const supabase = getSupabaseClient();
     if (supabase && navigator.onLine) {
@@ -1919,15 +1970,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       status: 'approved',
     });
     if (!res.ok) return;
-    const approvedItem = events.find((e) => e.eventId === eventId);
-    setEvents((prev) =>
-      prev.map((e) => (e.eventId === eventId ? { ...e, status: 'approved' } : e))
-    );
+    const targetEvent = events.find((e) => e.eventId === eventId);
+    const approvedItem: CommunityEvent | undefined = targetEvent
+      ? { ...targetEvent, status: 'approved' }
+      : undefined;
+
+    setEvents((prev) => {
+      const next = prev.map((e) =>
+        e.eventId === eventId ? { ...e, status: 'approved' as const } : e
+      );
+      persistLocalEventsSnapshot(next);
+      return next;
+    });
+
+    if (approvedItem) {
+      broadcastPublishedEventToAllUsers(approvedItem);
+    }
+
     pushNotification({
-      title: 'Community Event Published',
+      id: `evt_admin_pub_${eventId}`,
+      title: 'Event Published to All Users',
       message: approvedItem
-        ? `"${approvedItem.title}" is now live in Community Hub.`
-        : 'Event published to all students.',
+        ? `"${approvedItem.title}" is now live and all students have been notified.`
+        : 'Event published and broadcast to all students.',
       category: 'community',
       targetView: 'community',
       severity: 'success',
@@ -1941,16 +2006,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       status: 'rejected',
     });
     if (!res.ok) return;
-    setEvents((prev) =>
-      prev.map((e) => (e.eventId === eventId ? { ...e, status: 'rejected' } : e))
-    );
+    setEvents((prev) => {
+      const next = prev.map((e) =>
+        e.eventId === eventId ? { ...e, status: 'rejected' as const } : e
+      );
+      persistLocalEventsSnapshot(next);
+      return next;
+    });
     showToast('Event rejected.');
   };
 
   const deleteEvent = async (eventId: string) => {
     const res = await callProtectedAdminApi({ action: 'delete_event', eventId });
     if (!res.ok) return;
-    setEvents((prev) => prev.filter((e) => e.eventId !== eventId));
+    setEvents((prev) => {
+      const next = prev.filter((e) => e.eventId !== eventId);
+      persistLocalEventsSnapshot(next);
+      return next;
+    });
     showToast('Event deleted.');
   };
 
@@ -2166,23 +2239,192 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const sendTestNotification = async () => {
-    const testNotif: NotificationItem = {
-      id: `notif_test_${Date.now()}`,
-      title: 'CampusX Alert Test — Active',
-      message:
-        notificationPrefs.permissionStatus === 'granted'
-          ? 'Both OS browser notifications and In-App Smart Alerts are working properly.'
-          : 'In-App Smart Alert triggered! Open CampusX in a full browser tab to also enable native OS popups.',
-      dateSent: 'Just now',
-      category: 'system',
-      isRead: false,
+  // Helper to check for unseen approved community events and notify the authenticated student once per event
+  const notifyUnseenApprovedEvents = useCallback(
+    (studentId: string, candidateEvents: CommunityEvent[]) => {
+      if (!studentId || typeof window === 'undefined') return;
+      const seenKey = `campusx_seen_approved_events_v1_${studentId}`;
+
+      const readSeenIds = (): Set<string> => {
+        try {
+          const raw = localStorage.getItem(seenKey);
+          if (raw) return new Set(JSON.parse(raw) as string[]);
+        } catch {
+          // ignore
+        }
+        const baseline = new Set(
+          INITIAL_EVENTS.filter((e) => e.status === 'approved').map((e) => e.eventId)
+        );
+        try {
+          localStorage.setItem(seenKey, JSON.stringify(Array.from(baseline)));
+        } catch {
+          // ignore
+        }
+        return baseline;
+      };
+
+      const seen = readSeenIds();
+      let changed = false;
+      for (const evt of candidateEvents) {
+        if (evt.status !== 'approved' || !evt.eventId) continue;
+        if (seen.has(evt.eventId)) continue;
+        seen.add(evt.eventId);
+        changed = true;
+        pushNotification({
+          id: `evt_live_${evt.eventId}`,
+          title: `New Campus Event: ${evt.title}`,
+          message: `${evt.eventDate} · ${evt.startTime} — ${evt.location}`,
+          category: 'community',
+          targetView: 'community',
+          severity: 'info',
+        });
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(seenKey, JSON.stringify(Array.from(seen).slice(-200)));
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [pushNotification]
+  );
+
+  // Effect A: Notify authenticated student whenever events state contains a newly approved event
+  useEffect(() => {
+    if (!isAuthenticated || !student.studentId || typeof window === 'undefined') return;
+    const t0 = setTimeout(() => {
+      notifyUnseenApprovedEvents(student.studentId, events);
+    }, 0);
+    return () => clearTimeout(t0);
+  }, [isAuthenticated, student.studentId, events, notifyUnseenApprovedEvents]);
+
+  // Effect B: Stable cross-tab BroadcastChannel + Supabase Realtime + periodic polling for new approved events
+  useEffect(() => {
+    if (!isAuthenticated || !student.studentId || typeof window === 'undefined') return;
+    const activeStudentId = student.studentId;
+
+    const handleIncomingBroadcast = (rawPayload: unknown) => {
+      const payload = rawPayload as { event?: CommunityEvent } | null;
+      const incoming = payload?.event;
+      if (!incoming || incoming.status !== 'approved') return;
+      setEvents((prev) => {
+        const exists = prev.some((e) => e.eventId === incoming.eventId);
+        return exists
+          ? prev.map((e) => (e.eventId === incoming.eventId ? incoming : e))
+          : [incoming, ...prev];
+      });
+      notifyUnseenApprovedEvents(activeStudentId, [incoming]);
     };
-    setNotifications((prev) => [testNotif, ...prev]);
-    playAlertChime();
-    showToast(testNotif.title);
-    await dispatchBrowserNotification('CampusX — Test Alert', testNotif.message);
-  };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel('campusx_global_events');
+        channel.onmessage = (ev) => handleIncomingBroadcast(ev.data);
+      }
+    } catch {
+      // ignore
+    }
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'campusx_event_broadcast_v1' && ev.newValue) {
+        try {
+          handleIncomingBroadcast(JSON.parse(ev.newValue));
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    const supabase = getSupabaseClient();
+    const pollRemoteEvents = async () => {
+      if (!supabase || !navigator.onLine) return;
+      try {
+        const { data } = await supabase
+          .from('community_events')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!data || !Array.isArray(data)) return;
+        const mapped: CommunityEvent[] = data.map((row: Record<string, any>) => ({
+          eventId: row.id,
+          title: row.title,
+          description: row.description,
+          eventDate: row.event_date,
+          startTime: row.start_time,
+          endTime: row.end_time,
+          location: row.location,
+          organizer: row.organizer,
+          contactInfo: row.contact_info,
+          category: row.category,
+          status: row.status,
+          submittedByStudentId: row.submitted_by,
+        }));
+        setEvents((prev) => {
+          const prevSig = prev.map((e) => `${e.eventId}:${e.status}`).join('|');
+          const nextSig = mapped.map((e) => `${e.eventId}:${e.status}`).join('|');
+          return prevSig === nextSig ? prev : mapped;
+        });
+        notifyUnseenApprovedEvents(activeStudentId, mapped);
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    let realtimeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+    if (supabase && typeof supabase.channel === 'function') {
+      try {
+        realtimeChannel = supabase
+          .channel(`campusx_events_live_${activeStudentId}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'community_events' },
+            (payload: { new?: Record<string, any> }) => {
+              const row = payload?.new;
+              if (!row || row.status !== 'approved') return;
+              const mappedEvent: CommunityEvent = {
+                eventId: row.id,
+                title: row.title,
+                description: row.description,
+                eventDate: row.event_date,
+                startTime: row.start_time,
+                endTime: row.end_time,
+                location: row.location,
+                organizer: row.organizer,
+                contactInfo: row.contact_info,
+                category: row.category,
+                status: 'approved',
+                submittedByStudentId: row.submitted_by,
+              };
+              handleIncomingBroadcast({ event: mappedEvent });
+            }
+          )
+          .subscribe();
+      } catch {
+        // Realtime optional; polling fallback remains active
+      }
+    }
+
+    const pollInterval = setInterval(() => {
+      void pollRemoteEvents();
+    }, 25_000);
+
+    const onWindowFocus = () => {
+      void pollRemoteEvents();
+    };
+    window.addEventListener('focus', onWindowFocus);
+
+    return () => {
+      if (channel) channel.close();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onWindowFocus);
+      clearInterval(pollInterval);
+      if (supabase && realtimeChannel && typeof supabase.removeChannel === 'function') {
+        void supabase.removeChannel(realtimeChannel);
+      }
+    };
+  }, [isAuthenticated, student.studentId, notifyUnseenApprovedEvents]);
 
   const updateNotificationPrefs = (prefs: Partial<NotificationPreferences>) => {
     setNotificationPrefs((prev) => {
@@ -2455,7 +2697,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         notificationPrefs,
         updateNotificationPrefs,
         requestNotificationPermission,
-        sendTestNotification,
         isOffline,
         lastSyncTime,
         isNotificationDrawerOpen,

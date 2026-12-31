@@ -90,14 +90,17 @@ export const MH_COPY = {
       title: 'قبل البدء — خصوصيتك وحدود الدعم',
       subtitle: 'يهمنا أن تكون مطمئناً وعلى علم كامل بكيفية عمل هذه المساحة الآمنة.',
       points: [
-        'مساعد CampusX يقدّم دعماً عاطفياً أولياً وتمارين تهدئة فقط — وهو ليس طبيباً أو معالجاً نفسياً ولا يقدّم تشخيصاً أو أدوية.',
+        'مساعد CampusX يقدّم دعماً نفسيا أولياً وتمارين تهدئة فقط — وهو ليس طبيباً أو معالجاً نفسياً ولا يقدّم تشخيصاً أو أدوية.',
         'محادثاتك مشفّرة بالكامل (AES-256-GCM) ولا يمكن لإدارة الجامعة العادية أو أي طالب آخر الاطلاع عليها.',
         'محادثاتك لا تُرسل إلى المرشدين تلقائياً أبداً — أنت وحدك تختار ما تشاركه عند تقديم طلب دعم.',
         'في حالات الخطر الفوري داخل الأردن، هذا النظام ليس بديلاً عن الطوارئ (911) ولا يعمل كمراقبة سريرية على مدار الساعة.',
+        'هذه المحادثة مخصصة حصرياً للدعم النفسي والعاطفي فقط: يُمنع إرسال محتوى غير لائق أو مسيء أو استخدامها لمواضيع خارج الصحة النفسية، وقد يؤدي الإخلال بذلك إلى إيقاف وحظر حسابك.',
       ],
       checkScope:
         'أفهم أن هذا المساعد للدعم الأولي غير السريري ولا يغني عن الطوارئ أو الرعاية الطبية المختصة.',
       checkPrivacy: 'أوافق على معالجة رسائلي بشكل مشفّر وخاص لتقديم الدعم داخل هذه المساحة.',
+      checkPurposeOnly:
+        'أتعهد بعدم استخدام هذه المحادثة لغير غرضها المخصص للدعم النفسي، وبعدم إرسال أي محتوى غير لائق أو مسيء، وأفهم أن مخالفة ذلك قد تؤدي إلى إيقاف وحظر حسابي.',
       checkMemory:
         'اختياري: السماح بحفظ ملخصات مساعدة لتحسين الاستمرارية (يمكنني إيقافها أو حذفها في أي وقت).',
       acceptBtn: 'أوافق وأريد الدخول للمساحة الآمنة',
@@ -227,11 +230,14 @@ export const MH_COPY = {
         'Your private messages are encrypted at rest (AES-256-GCM) and strictly isolated from regular CampusX administrators and other students.',
         'Private chats are NEVER sent to counselors automatically — you explicitly choose what to share if you submit a support request.',
         'This system is not a 24/7 clinical monitoring service. In any immediate emergency in Jordan, call 911 right away.',
+        'This space is strictly for mental health and emotional wellbeing: inappropriate/abusive content or using the chat for unrelated non-mental-health topics is prohibited and may lead to account suspension or permanent ban.',
       ],
       checkScope:
         'I understand this assistant offers non-clinical support only and does not replace medical care or emergency services.',
       checkPrivacy:
         'I consent to private, encrypted processing of my messages inside this wellbeing space.',
+      checkPurposeOnly:
+        'I agree NOT to use this chat for anything outside mental health support and NOT to send inappropriate or offensive content, understanding that violations may result in account suspension or ban.',
       checkMemory:
         'Optional: Allow encrypted summaries to improve continuity (I can disable or delete them anytime).',
       acceptBtn: 'I Agree — Enter Safe Space',

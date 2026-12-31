@@ -270,6 +270,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
         body: JSON.stringify({
           acceptedSupportScope: true,
           acceptedPrivacyNotice: true,
+          acceptedPurposeOnly: true,
           allowLongTermSummary,
           preferredLanguage: language,
         }),

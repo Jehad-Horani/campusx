@@ -7,7 +7,6 @@ import {
   LocateFixed,
   CheckCircle2,
   ExternalLink,
-  Volume2,
   KeyRound,
   Eye,
   EyeOff,
@@ -15,6 +14,7 @@ import {
   AlertCircle,
   Check,
 } from 'lucide-react';
+import { PWAInstallCard } from '@/components/PWAInstallButton';
 
 export function SettingsView() {
   const {
@@ -22,7 +22,6 @@ export function SettingsView() {
     notificationPrefs,
     updateNotificationPrefs,
     requestNotificationPermission,
-    sendTestNotification,
     locationPermissionStatus,
     requestLocationAccess,
     changeStudentPassword,
@@ -333,15 +332,6 @@ export function SettingsView() {
                 {inAppActive ? 'Enable Push' : 'Enable Alerts'}
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={sendTestNotification}
-              className="h-9 px-3.5 rounded-xl bg-[#F4F6F9] hover:bg-[#E9EEF5] text-[#0F172A] font-medium text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Volume2 className="w-3.5 h-3.5 text-[#475569]" />
-              <span>Test Alert</span>
-            </button>
           </div>
         </div>
 
@@ -392,6 +382,9 @@ export function SettingsView() {
           </label>
         </div>
       </section>
+
+      {/* Install CampusX Home Screen Shortcut */}
+      <PWAInstallCard />
     </div>
   );
 }

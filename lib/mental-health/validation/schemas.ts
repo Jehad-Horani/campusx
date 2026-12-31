@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const CURRENT_CONSENT_VERSION = '2026-04-v1';
+export const CURRENT_CONSENT_VERSION = '2026-05-v2';
 
 export const studentSessionAuthSchema = z.object({
   studentId: z.string().trim().min(3).max(120),
@@ -15,6 +15,7 @@ export const studentSessionAuthSchema = z.object({
 export const consentSubmitSchema = z.object({
   acceptedSupportScope: z.literal(true),
   acceptedPrivacyNotice: z.literal(true),
+  acceptedPurposeOnly: z.literal(true),
   allowLongTermSummary: z.boolean().default(false),
   preferredLanguage: z.enum(['ar', 'en']).default('ar'),
 });
