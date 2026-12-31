@@ -120,6 +120,11 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
   const c = MH_COPY[language];
   const isRtl = language === 'ar';
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [activeTab, isFullPageChatOpen, selectedResourceSlug]);
+
   // Refreshes ONLY support requests and appointments (never resets consent or disrupts chat)
   const refreshSupportAndAppointments = useCallback(async (authToken: string) => {
     try {
@@ -186,6 +191,7 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
       }
       // Avoid re-initializing and unmounting an active chat session if already initialized for this student
       if (initializedStudentIdRef.current === student.studentId) {
+        setIsInitializing(false);
         return;
       }
       setIsInitializing(true);
@@ -210,12 +216,13 @@ export function MentalHealthModule({ initialOpenChat = false }: MentalHealthModu
           throw new Error(data.error || 'Could not initialize private wellbeing session.');
         }
         if (!active) return;
-        initializedStudentIdRef.current = student.studentId;
         setToken(data.token);
         if (data.hasActiveConsent) {
           writeCachedSignedToken(student.studentId, data.token);
         }
         await loadStudentWorkspace(data.token, student.studentId);
+        if (!active) return;
+        initializedStudentIdRef.current = student.studentId;
       } catch (err) {
         if (active) {
           setInitError(err instanceof Error ? err.message : 'Initialization failed.');

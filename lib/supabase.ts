@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -13,13 +13,23 @@ export const isSupabaseConfigured = (): boolean => {
 };
 
 let clientInstance: SupabaseClient | null = null;
+let clientPromise: Promise<SupabaseClient | null> | null = null;
 
-export function getSupabaseClient(): SupabaseClient | null {
+export async function getSupabaseClient(): Promise<SupabaseClient | null> {
   if (!isSupabaseConfigured()) return null;
-  if (!clientInstance) {
-    clientInstance = createClient(supabaseUrl, supabaseAnonKey);
+  if (clientInstance) return clientInstance;
+  if (!clientPromise) {
+    clientPromise = import('@supabase/supabase-js')
+      .then(({ createClient }) => {
+        clientInstance = createClient(supabaseUrl, supabaseAnonKey);
+        return clientInstance;
+      })
+      .catch(() => {
+        clientPromise = null;
+        return null;
+      });
   }
-  return clientInstance;
+  return clientPromise;
 }
 
 export async function hashPassword(plain: string): Promise<string> {

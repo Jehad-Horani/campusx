@@ -78,6 +78,11 @@ export function AdminDashboardView() {
     'users' | 'counselors' | 'admins' | 'events' | 'reports' | 'announcements'
   >('users');
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [activeTab, isAdminAuthenticated]);
+
   // Users Search & Edit Modal
   const [userSearch, setUserSearch] = useState('');
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);

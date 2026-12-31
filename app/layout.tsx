@@ -3,6 +3,7 @@ import './globals.css';
 import { StoreProvider } from '@/lib/store';
 import { NotificationDrawer } from '@/components/NotificationDrawer';
 import { ToastNotification } from '@/components/ToastNotification';
+import { ScrollToTop } from '@/components/ScrollToTop';
 
 export const viewport: Viewport = {
   themeColor: '#0F1F38',
@@ -47,7 +48,9 @@ export default function RootLayout({
         suppressHydrationWarning
         className="font-sans bg-[#F4F6F9] text-[#0F172A] antialiased min-h-screen"
       >
+        <script src="/chunk-recovery.js" async />
         <StoreProvider>
+          <ScrollToTop />
           {children}
           <NotificationDrawer />
           <ToastNotification />

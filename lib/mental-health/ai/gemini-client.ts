@@ -290,29 +290,30 @@ export async function* streamMentalHealthReply(params: {
     params.ruleSafetyHint
   );
 
-  const models = Array.from(
-    new Set([PRIMARY_CHAT_MODEL, 'gemini-3.5-flash-lite', FALLBACK_CHAT_MODEL])
-  );
+  const attempts: Array<{ model: string; backoffMs: number; timeoutMs: number }> = [
+    { model: PRIMARY_CHAT_MODEL, backoffMs: 0, timeoutMs: STREAM_INIT_TIMEOUT_MS },
+    { model: 'gemini-3.5-flash-lite', backoffMs: 400, timeoutMs: STREAM_INIT_TIMEOUT_MS },
+    { model: FALLBACK_CHAT_MODEL, backoffMs: 250, timeoutMs: HELIUM_STREAM_TIMEOUT_MS },
+  ];
   let lastErr: GeminiServiceError | null = null;
-  let lastRawReason = 'unknown';
 
-  for (const model of models) {
+  for (const attempt of attempts) {
+    if (attempt.backoffMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt.backoffMs));
+    }
     let emittedAny = false;
     try {
-      const timeoutMs =
-        model === 'gemini-helium' ? HELIUM_STREAM_TIMEOUT_MS : STREAM_INIT_TIMEOUT_MS;
-
       const stream = await withTimeout(
         ai.interactions.create({
-          model,
+          model: attempt.model,
           input,
           system_instruction: systemInstruction,
           stream: true,
-          generation_config: buildChatGenerationConfig(model),
+          generation_config: buildChatGenerationConfig(attempt.model),
           store: false,
         }),
-        timeoutMs,
-        `streamInit(${model})`
+        attempt.timeoutMs,
+        `streamInit(${attempt.model})`
       );
 
       for await (const chunk of stream) {
@@ -344,17 +345,9 @@ export async function* streamMentalHealthReply(params: {
       if (emittedAny) {
         return;
       }
-      throw new Error(`Empty stream from ${model}`);
+      throw new Error(`Empty stream from ${attempt.model}`);
     } catch (err) {
       lastErr = classifyGeminiError(err);
-      lastRawReason = err instanceof Error ? err.message.slice(0, 180) : 'unknown';
-      // Log intermediate fallback as warning (never error) so seamless fallback does not trigger false error alerts
-      console.warn('[CampusX MH Stream Retry]', {
-        model,
-        statusCode: lastErr.statusCode,
-        isQuotaError: lastErr.isQuotaError,
-        reason: lastRawReason,
-      });
       if (emittedAny) {
         return;
       }
@@ -381,11 +374,6 @@ export async function* streamMentalHealthReply(params: {
     }
   } catch (err) {
     lastErr = classifyGeminiError(err);
-    lastRawReason = err instanceof Error ? err.message.slice(0, 180) : 'unknown';
-    console.warn('[CampusX MH Non-Stream Fallback Failed]', {
-      statusCode: lastErr.statusCode,
-      reason: lastRawReason,
-    });
   }
 
   throw lastErr ?? new GeminiServiceError('AI support service is temporarily unavailable.', 503);

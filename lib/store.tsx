@@ -545,17 +545,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Load initial session, cached data, SW registration, and Supabase data
   useEffect(() => {
-    async function bootstrap() {
-      if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
 
-      // Register lightweight notification service worker (Chrome + Safari Push compatibility)
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker
-          .register('/sw.js', { updateViaCache: 'none' })
-          .then((reg) => reg.update().catch(() => {}))
-          .catch(() => {});
-      }
-
+    // 1. Synchronous local bootstrap FIRST (zero awaits) so the UI NEVER stalls on "Loading CampusX..."
+    try {
       // Load saved notification prefs (in-app alerts always active by default)
       try {
         const savedPrefs = localStorage.getItem(PREFS_KEY);
@@ -582,34 +575,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
 
-      // Check existing geolocation permission silently if supported
-      if ('permissions' in navigator && 'geolocation' in navigator) {
-        try {
-          const perm = await navigator.permissions.query({ name: 'geolocation' });
-          setLocationPermissionStatus(perm.state);
-          if (perm.state === 'granted') {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                const coords = {
-                  lat: pos.coords.latitude,
-                  lng: pos.coords.longitude,
-                };
-                setUserCoordinates(coords);
-                const check = isInsideAsuCampus(coords.lat, coords.lng);
-                if (check.inside) {
-                  setSimulatedLocation(check.nearestBuilding.code);
-                }
-              },
-              () => {},
-              { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
-            );
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      // Restore cached student & admin session (always restore student's own courses on reload)
+      // Restore cached student session (always restore student's own courses on reload)
       try {
         const savedSession = localStorage.getItem(SESSION_KEY);
         if (savedSession) {
@@ -676,12 +642,48 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore
       }
-
-      // Unblock UI immediately so mobile browsers never stall waiting on background cloud sync
+    } finally {
+      // Unblock UI immediately and unconditionally — zero awaits before this line
       setIsAuthReady(true);
+    }
 
-      // Hydrate from Supabase in the background if configured & online
-      const supabase = getSupabaseClient();
+    // 2. Non-blocking background tasks (never block initial page render)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    }
+
+    if ('permissions' in navigator && 'geolocation' in navigator) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((perm) => {
+          setLocationPermissionStatus(perm.state);
+          if (perm.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                const coords = {
+                  lat: pos.coords.latitude,
+                  lng: pos.coords.longitude,
+                };
+                setUserCoordinates(coords);
+                const check = isInsideAsuCampus(coords.lat, coords.lng);
+                if (check.inside) {
+                  setSimulatedLocation(check.nearestBuilding.code);
+                }
+              },
+              () => {},
+              { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+            );
+          }
+        })
+        .catch(() => {});
+    }
+
+    // 3. Hydrate from Supabase in the background if configured & online
+    async function hydrateFromSupabase() {
+      const supabase = await getSupabaseClient();
       if (supabase && navigator.onLine) {
         try {
           const [studentsRes, adminsRes, eventsRes, reportsRes, announcementsRes] = await Promise.all([
@@ -783,14 +785,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    bootstrap();
+    void hydrateFromSupabase();
   }, []);
 
   // Hydrate student's courses & tasks when authenticated
   useEffect(() => {
     async function loadStudentData() {
       if (!isAuthenticated || !student.studentId) return;
-      const supabase = getSupabaseClient();
+      const supabase = await getSupabaseClient();
       if (supabase && navigator.onLine) {
         try {
           const [crsRes, tskRes] = await Promise.all([
@@ -868,10 +870,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (expired.length === 0) return prev;
 
         // Also delete expired items from Supabase if connected
-        const supabase = getSupabaseClient();
-        if (supabase && navigator.onLine) {
-          expired.forEach((exp) => {
-            supabase.from('student_tasks').delete().eq('id', exp.scheduleId).then(() => {});
+        if (isSupabaseConfigured() && navigator.onLine) {
+          void getSupabaseClient().then((supabase) => {
+            if (!supabase) return;
+            expired.forEach((exp) => {
+              supabase.from('student_tasks').delete().eq('id', exp.scheduleId).then(() => {});
+            });
           });
         }
         return prev.filter((item) => !isItemExpired(item));
@@ -1241,7 +1245,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
     setStudentsDirectory((prev) => prev.map((s) => (s.studentId === updated.studentId ? updated : s)));
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase
         .from('students')
@@ -1285,7 +1289,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }));
     setSchedule(lectureItems);
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase
         .from('students')
@@ -1622,7 +1626,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     setSchedule((prev) => [newScheduleItem, ...prev]);
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine && isAuthenticated) {
       await supabase.from('student_courses').insert({
         id: course.courseId,
@@ -1705,7 +1709,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }));
       setSchedule((prev) => [...newScheduleItems, ...prev]);
 
-      const supabase = getSupabaseClient();
+      const supabase = await getSupabaseClient();
       if (supabase && navigator.onLine && isAuthenticated) {
         await supabase.from('student_courses').insert(
           added.map((c) => ({
@@ -1805,7 +1809,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return updatedSchedule;
     });
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine && isAuthenticated) {
       await supabase
         .from('student_courses')
@@ -1846,7 +1850,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       )
     );
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase.from('student_courses').delete().eq('id', courseId);
     }
@@ -1857,7 +1861,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const addScheduleItem = async (item: ScheduleItem) => {
     setSchedule((prev) => [item, ...prev]);
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine && isAuthenticated && item.type !== 'class') {
       await supabase.from('student_tasks').insert({
         id: item.scheduleId,
@@ -1887,7 +1891,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const deleteScheduleItem = async (id: string) => {
     setSchedule((prev) => prev.filter((s) => s.scheduleId !== id));
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase.from('student_tasks').delete().eq('id', id);
     }
@@ -1936,7 +1940,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase.from('community_events').insert({
         id: newEvent.eventId,
@@ -2074,7 +2078,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     setCampusIncidents((prev) => [newIncident, ...prev]);
 
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (supabase && navigator.onLine) {
       await supabase.from('problem_reports').insert({
         id: newId,
@@ -2338,9 +2342,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('storage', onStorage);
 
-    const supabase = getSupabaseClient();
+    type SupabaseInstance = NonNullable<Awaited<ReturnType<typeof getSupabaseClient>>>;
+    let disposed = false;
+    let activeSupabase: SupabaseInstance | null = null;
+    let realtimeChannel: ReturnType<SupabaseInstance['channel']> | null = null;
+
     const pollRemoteEvents = async () => {
-      if (!supabase || !navigator.onLine) return;
+      if (!isSupabaseConfigured() || !navigator.onLine) return;
+      const supabase = activeSupabase || (await getSupabaseClient());
+      if (!supabase || disposed) return;
+      activeSupabase = supabase;
       try {
         const { data } = await supabase
           .from('community_events')
@@ -2372,38 +2383,41 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    let realtimeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
-    if (supabase && typeof supabase.channel === 'function') {
-      try {
-        realtimeChannel = supabase
-          .channel(`campusx_events_live_${activeStudentId}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'community_events' },
-            (payload: { new?: Record<string, any> }) => {
-              const row = payload?.new;
-              if (!row || row.status !== 'approved') return;
-              const mappedEvent: CommunityEvent = {
-                eventId: row.id,
-                title: row.title,
-                description: row.description,
-                eventDate: row.event_date,
-                startTime: row.start_time,
-                endTime: row.end_time,
-                location: row.location,
-                organizer: row.organizer,
-                contactInfo: row.contact_info,
-                category: row.category,
-                status: 'approved',
-                submittedByStudentId: row.submitted_by,
-              };
-              handleIncomingBroadcast({ event: mappedEvent });
-            }
-          )
-          .subscribe();
-      } catch {
-        // Realtime optional; polling fallback remains active
-      }
+    if (isSupabaseConfigured()) {
+      void getSupabaseClient().then((supabase) => {
+        if (disposed || !supabase || typeof supabase.channel !== 'function') return;
+        activeSupabase = supabase;
+        try {
+          realtimeChannel = supabase
+            .channel(`campusx_events_live_${activeStudentId}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'community_events' },
+              (payload: { new?: Record<string, any> }) => {
+                const row = payload?.new;
+                if (!row || row.status !== 'approved') return;
+                const mappedEvent: CommunityEvent = {
+                  eventId: row.id,
+                  title: row.title,
+                  description: row.description,
+                  eventDate: row.event_date,
+                  startTime: row.start_time,
+                  endTime: row.end_time,
+                  location: row.location,
+                  organizer: row.organizer,
+                  contactInfo: row.contact_info,
+                  category: row.category,
+                  status: 'approved',
+                  submittedByStudentId: row.submitted_by,
+                };
+                handleIncomingBroadcast({ event: mappedEvent });
+              }
+            )
+            .subscribe();
+        } catch {
+          // Realtime optional; polling fallback remains active
+        }
+      });
     }
 
     const pollInterval = setInterval(() => {
@@ -2416,12 +2430,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('focus', onWindowFocus);
 
     return () => {
+      disposed = true;
       if (channel) channel.close();
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onWindowFocus);
       clearInterval(pollInterval);
-      if (supabase && realtimeChannel && typeof supabase.removeChannel === 'function') {
-        void supabase.removeChannel(realtimeChannel);
+      if (activeSupabase && realtimeChannel && typeof activeSupabase.removeChannel === 'function') {
+        void activeSupabase.removeChannel(realtimeChannel);
       }
     };
   }, [isAuthenticated, student.studentId, notifyUnseenApprovedEvents]);

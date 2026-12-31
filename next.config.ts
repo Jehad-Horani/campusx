@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  experimental: {
+    optimizePackageImports: ['lucide-react'],
+  },
   // Allow access to remote image placeholder.
   images: {
     remotePatterns: [
@@ -36,6 +39,19 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: '/chunk-recovery.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-cache, no-store, must-revalidate',
+          },
+          {
+            key: 'Content-Type',
+            value: 'application/javascript; charset=utf-8',
+          },
+        ],
+      },
+      {
         source: '/manifest.webmanifest',
         headers: [
           {
@@ -49,6 +65,10 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   transpilePackages: ['motion'],
   webpack: (config, { dev }) => {
+    // Keep chunk load timeout generous for slower mobile connections while chunk-recovery.js rescues failed script tags immediately
+    if (config.output) {
+      config.output.chunkLoadTimeout = 45_000;
+    }
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.
     if (dev && process.env.DISABLE_HMR === 'true') {

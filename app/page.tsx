@@ -1,24 +1,97 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useStore } from '@/lib/store';
-import { Navbar } from '@/components/Navbar';
-import { Sidebar } from '@/components/Sidebar';
-import { MobileBottomNav } from '@/components/MobileBottomNav';
-import { OfflineBanner } from '@/components/OfflineBanner';
-import { StudentDashboardView } from '@/components/views/StudentDashboardView';
-import { CampusModeView } from '@/components/views/CampusModeView';
-import { CourseManagerView } from '@/components/views/CourseManagerView';
-import { ScheduleView } from '@/components/views/ScheduleView';
-import { CommunityHubView } from '@/components/views/CommunityHubView';
-import CampusVisionView from '@/components/views/CampusVisionView';
-import { RecommendedCoursesView } from '@/components/views/RecommendedCoursesView';
-import { MentalHealthView } from '@/components/views/MentalHealthView';
-import { StudentProfileView } from '@/components/views/StudentProfileView';
-import { SettingsView } from '@/components/views/SettingsView';
-import { StudentAuthView } from '@/components/views/StudentAuthView';
-import { ScheduleOnboardingView } from '@/components/views/ScheduleOnboardingView';
-import { OfflineCachedView } from '@/components/views/OfflineCachedView';
+
+function ViewLoadingFallback() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center">
+      <div className="w-7 h-7 border-2 border-[#0284C7] border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
+
+function FullScreenFallback() {
+  return (
+    <div className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex items-center justify-center">
+      <div className="text-center space-y-3">
+        <div className="w-8 h-8 border-2 border-[#0284C7] border-t-transparent rounded-full animate-spin mx-auto" />
+        <div className="text-xs font-medium text-[#64748B] tracking-wide">
+          Opening CampusX...
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const Navbar = dynamic(() => import('@/components/Navbar').then((m) => m.Navbar), {
+  ssr: false,
+});
+const Sidebar = dynamic(() => import('@/components/Sidebar').then((m) => m.Sidebar), {
+  ssr: false,
+});
+const MobileBottomNav = dynamic(
+  () => import('@/components/MobileBottomNav').then((m) => m.MobileBottomNav),
+  { ssr: false }
+);
+const OfflineBanner = dynamic(
+  () => import('@/components/OfflineBanner').then((m) => m.OfflineBanner),
+  { ssr: false }
+);
+const StudentDashboardView = dynamic(
+  () => import('@/components/views/StudentDashboardView').then((m) => m.StudentDashboardView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const CampusModeView = dynamic(
+  () => import('@/components/views/CampusModeView').then((m) => m.CampusModeView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const CourseManagerView = dynamic(
+  () => import('@/components/views/CourseManagerView').then((m) => m.CourseManagerView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const ScheduleView = dynamic(
+  () => import('@/components/views/ScheduleView').then((m) => m.ScheduleView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const CommunityHubView = dynamic(
+  () => import('@/components/views/CommunityHubView').then((m) => m.CommunityHubView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const CampusVisionView = dynamic(() => import('@/components/views/CampusVisionView'), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback />,
+});
+const RecommendedCoursesView = dynamic(
+  () =>
+    import('@/components/views/RecommendedCoursesView').then((m) => m.RecommendedCoursesView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const MentalHealthView = dynamic(
+  () => import('@/components/views/MentalHealthView').then((m) => m.MentalHealthView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const StudentProfileView = dynamic(
+  () => import('@/components/views/StudentProfileView').then((m) => m.StudentProfileView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const SettingsView = dynamic(
+  () => import('@/components/views/SettingsView').then((m) => m.SettingsView),
+  { ssr: false, loading: () => <ViewLoadingFallback /> }
+);
+const StudentAuthView = dynamic(
+  () => import('@/components/views/StudentAuthView').then((m) => m.StudentAuthView),
+  { ssr: false, loading: () => <FullScreenFallback /> }
+);
+const ScheduleOnboardingView = dynamic(
+  () => import('@/components/views/ScheduleOnboardingView').then((m) => m.ScheduleOnboardingView),
+  { ssr: false, loading: () => <FullScreenFallback /> }
+);
+const OfflineCachedView = dynamic(
+  () => import('@/components/views/OfflineCachedView').then((m) => m.OfflineCachedView),
+  { ssr: false, loading: () => <FullScreenFallback /> }
+);
 
 export default function CampusXApp() {
   const {
@@ -36,7 +109,10 @@ export default function CampusXApp() {
 
   if (!isAuthReady) {
     return (
-      <div className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex items-center justify-center">
+      <div
+        data-campusx-loading="true"
+        className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex items-center justify-center"
+      >
         <div className="text-center space-y-3">
           <div className="w-8 h-8 border-2 border-[#0284C7] border-t-transparent rounded-full animate-spin mx-auto" />
           <div className="text-xs font-medium text-[#64748B] tracking-wide">
